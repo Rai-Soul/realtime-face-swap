@@ -1,0 +1,712 @@
+"""
+MainWindow: The primary GUI application window for FaceMorph Live.
+"""
+
+import os
+import sys
+import time
+import platform
+import logging
+import cv2
+import numpy as np
+
+from PyQt6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QComboBox, QCheckBox, QSlider, QTabWidget,
+    QFileDialog, QGroupBox, QStatusBar, QMessageBox, QFrame,
+    QSplitter, QSizePolicy
+)
+from PyQt6.QtCore import Qt, QTimer, QSize
+from PyQt6.QtGui import QPixmap, QImage, QIcon, QPainter, QColor, QFont
+
+from core.face_engine import FaceEngine
+from core.video_processor import VideoProcessor
+from core.hardware import get_hardware_info
+from gui.stream_worker import StreamWorker
+from gui.export_dialog import ExportDialog
+from gui.styles import DARK_THEME_QSS
+
+logger = logging.getLogger("FaceSwap.MainWindow")
+
+
+class VideoViewport(QLabel):
+    """Custom video display label supporting Aspect-Ratio preservation and HUD overlay."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(480, 360)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setStyleSheet("background-color: #0d0f13; border: 1px solid #1f242d; border-radius: 8px;")
+
+        self.current_pixmap = None
+        self.hud_stats = {}
+        self.view_mode = "swapped"  # 'swapped', 'split', 'original'
+
+    def update_frame(self, orig_qimg: QImage, swapped_qimg: QImage, stats: dict):
+        self.hud_stats = stats
+
+        if self.view_mode == "original":
+            self.current_pixmap = QPixmap.fromImage(orig_qimg)
+        elif self.view_mode == "split":
+            # Combine side by side
+            w = orig_qimg.width() + swapped_qimg.width()
+            h = max(orig_qimg.height(), swapped_qimg.height())
+            combined = QImage(w, h, QImage.Format.Format_RGB888)
+            combined.fill(Qt.GlobalColor.black)
+            painter = QPainter(combined)
+            painter.drawImage(0, 0, orig_qimg)
+            painter.drawImage(orig_qimg.width(), 0, swapped_qimg)
+            painter.end()
+            self.current_pixmap = QPixmap.fromImage(combined)
+        else:  # 'swapped'
+            self.current_pixmap = QPixmap.fromImage(swapped_qimg)
+
+        self.update()
+
+    def clear_view(self):
+        self.current_pixmap = None
+        self.hud_stats = {}
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        if self.current_pixmap and not self.current_pixmap.isNull():
+            # Scale pixmap preserving aspect ratio
+            scaled = self.current_pixmap.scaled(
+                self.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            x = (self.width() - scaled.width()) // 2
+            y = (self.height() - scaled.height()) // 2
+            painter.drawPixmap(x, y, scaled)
+
+            # Draw HUD Overlay at top-left
+            self._draw_hud(painter, x + 16, y + 16)
+        else:
+            # Draw placeholder message
+            self._draw_placeholder(painter)
+
+        painter.end()
+
+    def _draw_hud(self, painter: QPainter, x: int, y: int):
+        fps = self.hud_stats.get("fps", 0.0)
+        lat = self.hud_stats.get("latency_ms", 0.0)
+        faces = self.hud_stats.get("faces", 0)
+        mode = self.hud_stats.get("mode", "Live")
+        res = self.hud_stats.get("resolution", "")
+
+        hud_text = f"🟢 {fps:.1f} FPS  |  ⏱ {lat:.0f} ms  |  👥 {faces} Face{'s' if faces != 1 else ''}  |  📡 Virtual Cam"
+
+        # HUD pill background
+        font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        text_w = metrics.horizontalAdvance(hud_text)
+        text_h = metrics.height()
+
+        painter.setBrush(QColor(15, 23, 42, 200))
+        painter.setPen(QColor(56, 189, 248, 180))
+        painter.drawRoundedRect(x, y, text_w + 24, text_h + 12, 6, 6)
+
+        painter.setPen(QColor(241, 245, 249))
+        painter.drawText(x + 12, y + text_h + 2, hud_text)
+
+    def _draw_placeholder(self, painter: QPainter):
+        painter.setPen(QColor(148, 163, 184))
+        font = QFont("Segoe UI", 14, QFont.Weight.Medium)
+        painter.setFont(font)
+        text = "Select a source face and click 'START LIVE' or 'PLAY VIDEO'"
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, text)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, face_engine: FaceEngine):
+        super().__init__()
+        self.engine = face_engine
+        self.video_processor = VideoProcessor(self.engine)
+        self.stream_worker = StreamWorker(self.engine)
+
+        self.hardware_info = get_hardware_info()
+        self.active_video_path = ""
+        self.last_swapped_mat = None
+
+        self.setWindowTitle("FaceMorph Live — Real-Time Face Swapping")
+        self.setMinimumSize(1120, 740)
+        self.setStyleSheet(DARK_THEME_QSS)
+
+        self._setup_ui()
+        self._connect_signals()
+        self._load_default_sample()
+
+    def _setup_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(16, 14, 16, 14)
+        main_layout.setSpacing(12)
+
+        # 1. Top Header Bar
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 0, 4, 4)
+
+        lbl_logo = QLabel("🎭 FaceMorph Live")
+        lbl_logo.setObjectName("header_title")
+        lbl_sub = QLabel("Real-Time Face Swapper")
+        lbl_sub.setStyleSheet("color: #64748B; font-size: 13px; margin-left: 8px;")
+        header.addWidget(lbl_logo)
+        header.addWidget(lbl_sub)
+        header.addStretch()
+
+        # Hardware acceleration badge
+        lbl_badge = QLabel(f"⚡ {self.hardware_info['badge']}")
+        lbl_badge.setObjectName("badge_gpu")
+        header.addWidget(lbl_badge)
+        main_layout.addLayout(header)
+
+        # 2. Main Body: Left Sidebar (Controls) + Right Area (Video Viewport)
+        body_splitter = QSplitter(Qt.Orientation.Horizontal)
+        body_splitter.setHandleWidth(8)
+
+        # --- LEFT SIDEBAR (Width 360px) ---
+        sidebar = QWidget()
+        sidebar.setFixedWidth(360)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(0, 0, 8, 0)
+        sidebar_layout.setSpacing(12)
+
+        # Group 1: Source Face
+        grp_source = QGroupBox("1. Source Face (Identity to Swap)")
+        grp_src_layout = QVBoxLayout(grp_source)
+        grp_src_layout.setSpacing(10)
+
+        thumb_row = QHBoxLayout()
+        self.lbl_thumb = QLabel()
+        self.lbl_thumb.setFixedSize(110, 110)
+        self.lbl_thumb.setStyleSheet("background-color: #12151B; border: 2px dashed #333a48; border-radius: 8px;")
+        self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_thumb.setText("No Face")
+        thumb_row.addWidget(self.lbl_thumb)
+
+        src_btn_col = QVBoxLayout()
+        self.btn_upload_face = QPushButton("📁 Upload Face...")
+        self.btn_upload_face.clicked.connect(self._on_upload_face_clicked)
+        src_btn_col.addWidget(self.btn_upload_face)
+
+        self.combo_sample_faces = QComboBox()
+        self.combo_sample_faces.addItems(["Pick Face...", "✨ My Custom Uploaded Face", "Sample: Lena", "Sample: Person"])
+        self.combo_sample_faces.currentIndexChanged.connect(self._on_sample_face_selected)
+        src_btn_col.addWidget(self.combo_sample_faces)
+
+        self.lbl_face_status = QLabel("No face loaded")
+        self.lbl_face_status.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        src_btn_col.addWidget(self.lbl_face_status)
+        thumb_row.addLayout(src_btn_col)
+        grp_src_layout.addLayout(thumb_row)
+        sidebar_layout.addWidget(grp_source)
+
+        # Group 2: Input Feed Source (Webcam vs Video File)
+        grp_feed = QGroupBox("2. Stream Input Source")
+        grp_feed_layout = QVBoxLayout(grp_feed)
+
+        self.tab_input = QTabWidget()
+
+        # Tab: Webcam
+        tab_cam = QWidget()
+        cam_layout = QVBoxLayout(tab_cam)
+        cam_layout.setSpacing(8)
+
+        cam_select_row = QHBoxLayout()
+        cam_select_row.addWidget(QLabel("Camera:"))
+        self.combo_cameras = QComboBox()
+        self._populate_cameras()
+        cam_select_row.addWidget(self.combo_cameras, 1)
+
+        btn_rescan_cams = QPushButton("🔄")
+        btn_rescan_cams.setToolTip("Rescan connected cameras")
+        btn_rescan_cams.setFixedWidth(36)
+        btn_rescan_cams.clicked.connect(self._populate_cameras)
+        cam_select_row.addWidget(btn_rescan_cams)
+        cam_layout.addLayout(cam_select_row)
+
+        res_row = QHBoxLayout()
+        res_row.addWidget(QLabel("Resolution:"))
+        self.combo_resolution = QComboBox()
+        self.combo_resolution.addItems(["640 x 480 (Recommended 30+ FPS)", "1280 x 720 (HD)", "1920 x 1080 (FHD)"])
+        res_row.addWidget(self.combo_resolution, 1)
+        cam_layout.addLayout(res_row)
+
+        self.tab_input.addTab(tab_cam, "📹 Webcam")
+
+        # Tab: Video File
+        tab_vid = QWidget()
+        vid_layout = QVBoxLayout(tab_vid)
+        vid_layout.setSpacing(8)
+
+        vid_btn_row = QHBoxLayout()
+        self.btn_select_video = QPushButton("🎬 Browse Video File...")
+        self.btn_select_video.clicked.connect(self._on_select_video_clicked)
+        vid_btn_row.addWidget(self.btn_select_video)
+        vid_layout.addLayout(vid_btn_row)
+
+        self.lbl_video_name = QLabel("No video selected")
+        self.lbl_video_name.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        vid_layout.addWidget(self.lbl_video_name)
+
+        self.chk_loop_video = QCheckBox("Loop Video Playback")
+        self.chk_loop_video.setChecked(True)
+        vid_layout.addWidget(self.chk_loop_video)
+
+        self.btn_export_video = QPushButton("💾 Export Full Swapped Video...")
+        self.btn_export_video.setStyleSheet("background-color: #1e3a5f; color: #38bdf8; border-color: #0284c7;")
+        self.btn_export_video.clicked.connect(self._on_export_video_clicked)
+        vid_layout.addWidget(self.btn_export_video)
+
+        self.tab_input.addTab(tab_vid, "🎬 Video File")
+        grp_feed_layout.addWidget(self.tab_input)
+        sidebar_layout.addWidget(grp_feed)
+
+        # Group 3: Face Swapping Options & Features
+        grp_features = QGroupBox("3. Swapping Features & Realism")
+        feat_layout = QVBoxLayout(grp_features)
+        feat_layout.setSpacing(10)
+
+        # Multi-person toggle
+        self.chk_swap_all = QCheckBox("👥 Swap All People (Multi-Person)")
+        self.chk_swap_all.setChecked(True)
+        self.chk_swap_all.setToolTip("Swaps every face detected in frame simultaneously.")
+        self.chk_swap_all.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_swap_all)
+
+        # Keep original mouth toggle
+        self.chk_keep_mouth = QCheckBox("👄 Keep Original Mouth (Tongue & Natural Speech)")
+        self.chk_keep_mouth.setChecked(False)
+        self.chk_keep_mouth.setToolTip("When UNCHECKED: swaps full face including custom face's lips and teeth.\nWhen CHECKED: preserves your real mouth, natural speech, and tongue expressions.")
+        self.chk_keep_mouth.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_keep_mouth)
+
+        # Virtual Camera Broadcast toggle
+        self.chk_vcam = QCheckBox("📡 Output to Virtual Camera (Discord/Zoom)")
+        self.chk_vcam.setChecked(True)
+        self.chk_vcam.setToolTip("Broadcasts swapped video to 'OBS Virtual Camera'.\nSelect 'OBS Virtual Camera' in Discord, Zoom, or Google Meet.")
+        self.chk_vcam.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_vcam)
+
+        lbl_vcam_hint = QLabel("👉 In Discord / Video Call: select 'OBS Virtual Camera'")
+        lbl_vcam_hint.setStyleSheet("color: #38BDF8; font-size: 11px; margin-left: 20px; font-weight: 500;")
+        feat_layout.addWidget(lbl_vcam_hint)
+
+        # Anti-Jitter Landmark Stabilizer (Eye-Anchored)
+        self.chk_stabilize = QCheckBox("🎯 Anti-Jitter Landmark Stabilizer (Eye-Anchored)")
+        self.chk_stabilize.setChecked(True)
+        self.chk_stabilize.setToolTip("Anchors face tracking to eye vector and camera motion so touching lips/chin/cheek never twitches or glitches the face.")
+        self.chk_stabilize.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_stabilize)
+
+        # Mouth Feather Slider
+        mouth_feather_row = QHBoxLayout()
+        mouth_feather_row.addWidget(QLabel("Mouth Feather:"))
+        self.lbl_mouth_val = QLabel("15 px")
+        self.lbl_mouth_val.setStyleSheet("color: #38BDF8; font-weight: 600;")
+        mouth_feather_row.addWidget(self.lbl_mouth_val)
+        feat_layout.addLayout(mouth_feather_row)
+
+        self.slider_mouth_feather = QSlider(Qt.Orientation.Horizontal)
+        self.slider_mouth_feather.setRange(3, 35)
+        self.slider_mouth_feather.setValue(15)
+        self.slider_mouth_feather.valueChanged.connect(self._on_mouth_slider_changed)
+        feat_layout.addWidget(self.slider_mouth_feather)
+
+        # Chin & Jaw Coverage Slider (Superior Chin Matching)
+        chin_row = QHBoxLayout()
+        chin_row.addWidget(QLabel("📐 Chin & Jaw Coverage:"))
+        self.lbl_chin_val = QLabel("+15 px")
+        self.lbl_chin_val.setStyleSheet("color: #38BDF8; font-weight: 600;")
+        chin_row.addWidget(self.lbl_chin_val)
+        feat_layout.addLayout(chin_row)
+
+        self.slider_chin = QSlider(Qt.Orientation.Horizontal)
+        self.slider_chin.setRange(0, 30)
+        self.slider_chin.setValue(15)
+        self.slider_chin.setToolTip("Expands chin coverage downward to completely hide male stubble and jawlines.")
+        self.slider_chin.valueChanged.connect(self._on_chin_slider_changed)
+        feat_layout.addWidget(self.slider_chin)
+
+        # HD Sharpness Slider
+        sharp_row = QHBoxLayout()
+        sharp_row.addWidget(QLabel("✨ HD Detail Sharpness:"))
+        self.lbl_sharp_val = QLabel("50%")
+        self.lbl_sharp_val.setStyleSheet("color: #38BDF8; font-weight: 600;")
+        sharp_row.addWidget(self.lbl_sharp_val)
+        feat_layout.addLayout(sharp_row)
+
+        self.slider_sharp = QSlider(Qt.Orientation.Horizontal)
+        self.slider_sharp.setRange(0, 100)
+        self.slider_sharp.setValue(50)
+        self.slider_sharp.setToolTip("Enhances eye, eyelash, lip, and skin sharpness.")
+        self.slider_sharp.valueChanged.connect(self._on_sharp_slider_changed)
+        feat_layout.addWidget(self.slider_sharp)
+
+        # Ambient Color & Lighting Match
+        self.chk_color_match = QCheckBox("🎨 Ambient Lighting Match (Room Light)")
+        self.chk_color_match.setChecked(True)
+        self.chk_color_match.setToolTip("Harmonizes skin tone to match warm, dark, or ambient room lighting.")
+        self.chk_color_match.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_color_match)
+
+        # Performance Mode
+        perf_row = QHBoxLayout()
+        perf_row.addWidget(QLabel("Speed Mode:"))
+        self.combo_perf = QComboBox()
+        self.combo_perf.addItems(["⚡ Fast (320px) — 30+ FPS", "⚖️ Balanced (480px)", "💎 High Quality (640px)"])
+        self.combo_perf.currentIndexChanged.connect(self._on_perf_mode_changed)
+        perf_row.addWidget(self.combo_perf, 1)
+        feat_layout.addLayout(perf_row)
+
+        sidebar_layout.addWidget(grp_features)
+
+        # Group 4: Live Controls
+        grp_actions = QGroupBox("4. Live Stream Controls")
+        act_layout = QVBoxLayout(grp_actions)
+        act_layout.setSpacing(8)
+
+        self.btn_live = QPushButton("▶ START LIVE FEED")
+        self.btn_live.setObjectName("btn_live_start")
+        self.btn_live.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_live.clicked.connect(self._toggle_live_stream)
+        act_layout.addWidget(self.btn_live)
+
+        btn_row = QHBoxLayout()
+        self.btn_snapshot = QPushButton("📸 Snapshot")
+        self.btn_snapshot.clicked.connect(self._take_snapshot)
+        btn_row.addWidget(self.btn_snapshot)
+        act_layout.addLayout(btn_row)
+
+        sidebar_layout.addWidget(grp_actions)
+        sidebar_layout.addStretch()
+
+        body_splitter.addWidget(sidebar)
+
+        # --- RIGHT AREA (Main Viewport) ---
+        viewport_container = QWidget()
+        vp_layout = QVBoxLayout(viewport_container)
+        vp_layout.setContentsMargins(4, 0, 0, 0)
+        vp_layout.setSpacing(8)
+
+        # Viewport toolbar
+        tb_layout = QHBoxLayout()
+        tb_layout.addWidget(QLabel("View Mode:"))
+
+        self.combo_view_mode = QComboBox()
+        self.combo_view_mode.addItems(["🎭 Swapped Face (Hero View)", "🌓 Side-by-Side (Split)", "📷 Original Raw Feed"])
+        self.combo_view_mode.currentIndexChanged.connect(self._on_view_mode_changed)
+        tb_layout.addWidget(self.combo_view_mode)
+        tb_layout.addStretch()
+
+        vp_layout.addLayout(tb_layout)
+
+        # The actual Video Viewport
+        self.viewport = VideoViewport()
+        vp_layout.addWidget(self.viewport, 1)
+
+        body_splitter.addWidget(viewport_container)
+        body_splitter.setStretchFactor(1, 4)
+
+        main_layout.addWidget(body_splitter, 1)
+
+        # 3. Status Bar
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.status_bar.showMessage("Ready. Load a source face image and hit 'START LIVE FEED'.")
+
+    def _connect_signals(self):
+        self.stream_worker.frame_ready.connect(self._on_frame_ready)
+        self.stream_worker.stream_started.connect(self._on_stream_started)
+        self.stream_worker.stream_stopped.connect(self._on_stream_stopped)
+        self.stream_worker.error_occurred.connect(self._on_stream_error)
+
+    def _populate_cameras(self):
+        """Scan available camera indices."""
+        self.combo_cameras.clear()
+        available = []
+        for idx in range(3):
+            cap = cv2.VideoCapture(idx)
+            if cap.isOpened():
+                ret, _ = cap.read()
+                if ret:
+                    available.append(idx)
+                cap.release()
+
+        if available:
+            for idx in available:
+                label = f"Camera {idx}"
+                if idx == 0:
+                    label += " (Camo / Phone Webcam)"
+                self.combo_cameras.addItem(label, idx)
+        else:
+            self.combo_cameras.addItem("Camera 0 (Camo / Default)", 0)
+            self.combo_cameras.addItem("Camera 1", 1)
+
+    def _load_default_sample(self):
+        """Auto-load custom face if available, otherwise sample face."""
+        samples_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples"
+        )
+        custom_path = os.path.join(samples_dir, "custom_face.png")
+        if os.path.exists(custom_path):
+            self._load_face_from_path(custom_path)
+            self.combo_sample_faces.setCurrentIndex(1)
+        else:
+            sample_path = os.path.join(samples_dir, "person1.jpg")
+            if os.path.exists(sample_path):
+                self._load_face_from_path(sample_path)
+
+    def _on_upload_face_clicked(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Face Image", "",
+            "Image Files (*.jpg *.jpeg *.png *.webp *.bmp)"
+        )
+        if path:
+            self._load_face_from_path(path)
+
+    def _on_sample_face_selected(self, index: int):
+        if index <= 0:
+            return
+        samples_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples")
+        if index == 1:
+            p = os.path.join(samples_dir, "custom_face.png")
+        elif index == 2:
+            p = os.path.join(samples_dir, "person2.jpg")
+        else:
+            p = os.path.join(samples_dir, "person1.jpg")
+
+        if os.path.exists(p):
+            self._load_face_from_path(p)
+
+    def _load_face_from_path(self, path: str):
+        self.lbl_face_status.setText("Analyzing face...")
+        self.lbl_face_status.setStyleSheet("color: #E2E8F0;")
+        ok, count, thumb, msg = self.engine.load_source_face(path)
+        if ok and thumb is not None:
+            # Display thumbnail
+            rgb_thumb = cv2.cvtColor(thumb, cv2.COLOR_BGR2RGB)
+            h, w, ch = rgb_thumb.shape
+            qimg = QImage(rgb_thumb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+            pix = QPixmap.fromImage(qimg).scaled(110, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.lbl_thumb.setPixmap(pix)
+            self.lbl_face_status.setText(f"✓ {msg}")
+            self.lbl_face_status.setStyleSheet("color: #10B981; font-weight: 600;")
+            self.status_bar.showMessage(f"Source face loaded: {os.path.basename(path)}")
+        else:
+            self.lbl_face_status.setText(f"❌ {msg}")
+            self.lbl_face_status.setStyleSheet("color: #EF4444;")
+            QMessageBox.warning(self, "Face Detection Failed", msg)
+
+    def _on_select_video_clicked(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Video File", "",
+            "Video Files (*.mp4 *.mkv *.avi *.mov *.webm)"
+        )
+        if path:
+            self.active_video_path = path
+            self.lbl_video_name.setText(os.path.basename(path))
+            self.status_bar.showMessage(f"Video selected: {path}")
+
+    def _on_mouth_slider_changed(self, val: int):
+        self.lbl_mouth_val.setText(f"{val} px")
+        self._on_params_changed()
+
+    def _on_chin_slider_changed(self, val: int):
+        self.lbl_chin_val.setText(f"+{val} px")
+        self._on_params_changed()
+
+    def _on_sharp_slider_changed(self, val: int):
+        self.lbl_sharp_val.setText(f"{val}%")
+        self._on_params_changed()
+
+    def _on_params_changed(self):
+        swap_all = self.chk_swap_all.isChecked()
+        keep_mouth = self.chk_keep_mouth.isChecked()
+        mouth_feather = self.slider_mouth_feather.value()
+        chin_cov = getattr(self, "slider_chin", None) and self.slider_chin.value() or 15
+        sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
+        c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
+        broadcast_vcam = getattr(self, "chk_vcam", None) is not None and self.chk_vcam.isChecked()
+        stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+        self.stream_worker.update_params(
+            swap_all=swap_all,
+            keep_mouth=keep_mouth,
+            mouth_feather=mouth_feather,
+            face_feather=10,
+            chin_coverage=chin_cov,
+            face_sharpness=sharp,
+            color_match=c_match,
+            broadcast_vcam=broadcast_vcam,
+            stabilize_face=stabilize_face
+        )
+
+    def _on_perf_mode_changed(self, index: int):
+        presets = [(320, 320), (480, 480), (640, 640)]
+        self.engine.set_det_size(presets[index])
+        self.status_bar.showMessage(f"Performance det_size set to {presets[index]}")
+
+    def _on_view_mode_changed(self, index: int):
+        modes = ["swapped", "split", "original"]
+        self.viewport.view_mode = modes[index]
+
+    def _toggle_live_stream(self):
+        if self.stream_worker.isRunning():
+            self._stop_stream()
+        else:
+            self._start_stream()
+
+    def _start_stream(self):
+        if not self.engine.has_source_face():
+            QMessageBox.warning(
+                self, "No Source Face",
+                "Please upload a source face picture first before starting the live stream."
+            )
+            return
+
+        is_webcam = (self.tab_input.currentIndex() == 0)
+        chin_cov = getattr(self, "slider_chin", None) and self.slider_chin.value() or 15
+        sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
+        c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
+        stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+
+        if is_webcam:
+            cam_idx = self.combo_cameras.currentData()
+            if cam_idx is None:
+                cam_idx = 0
+
+            # Resolution
+            res_idx = self.combo_resolution.currentIndex()
+            resolutions = [(640, 480), (1280, 720), (1920, 1080)]
+            res = resolutions[res_idx]
+
+            self.stream_worker.configure(
+                mode="webcam",
+                camera_index=cam_idx,
+                resolution=res,
+                swap_all=self.chk_swap_all.isChecked(),
+                keep_mouth=self.chk_keep_mouth.isChecked(),
+                mouth_feather=self.slider_mouth_feather.value(),
+                chin_coverage=chin_cov,
+                face_sharpness=sharp,
+                color_match=c_match,
+                broadcast_vcam=self.chk_vcam.isChecked(),
+                stabilize_face=stabilize_face
+            )
+        else:
+            if not self.active_video_path or not os.path.exists(self.active_video_path):
+                # Check if sample video exists
+                sample_vid = os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    "samples", "sample_video.mp4"
+                )
+                if os.path.exists(sample_vid):
+                    self.active_video_path = sample_vid
+                    self.lbl_video_name.setText("sample_video.mp4")
+                else:
+                    QMessageBox.warning(self, "No Video File", "Please select a video file first.")
+                    return
+
+            self.stream_worker.configure(
+                mode="video",
+                video_path=self.active_video_path,
+                loop_video=self.chk_loop_video.isChecked(),
+                swap_all=self.chk_swap_all.isChecked(),
+                keep_mouth=self.chk_keep_mouth.isChecked(),
+                mouth_feather=self.slider_mouth_feather.value(),
+                chin_coverage=chin_cov,
+                face_sharpness=sharp,
+                color_match=c_match,
+                broadcast_vcam=self.chk_vcam.isChecked(),
+                stabilize_face=stabilize_face
+            )
+
+        self.btn_live.setText("⏹ STOP STREAM")
+        self.btn_live.setObjectName("btn_live_stop")
+        self.btn_live.setStyle(self.btn_live.style())
+        self.status_bar.showMessage("Starting stream...")
+        self.stream_worker.start()
+
+    def _stop_stream(self):
+        self.btn_live.setText("⏳ Stopping...")
+        self.btn_live.setEnabled(False)
+        self.stream_worker.stop()
+
+    def _on_stream_started(self, info: dict):
+        self.status_bar.showMessage(f"Stream active: {info.get('width')}x{info.get('height')}")
+
+    def _on_stream_stopped(self):
+        self.btn_live.setText("▶ START LIVE FEED")
+        self.btn_live.setObjectName("btn_live_start")
+        self.btn_live.setStyle(self.btn_live.style())
+        self.btn_live.setEnabled(True)
+        self.viewport.clear_view()
+        self.status_bar.showMessage("Stream stopped.")
+
+    def _on_stream_error(self, err_msg: str):
+        QMessageBox.critical(self, "Stream Error", err_msg)
+        self._on_stream_stopped()
+
+    def _on_frame_ready(self, orig_qimg: QImage, swapped_qimg: QImage, stats: dict):
+        self.viewport.update_frame(orig_qimg, swapped_qimg, stats)
+
+    def _take_snapshot(self):
+        if self.viewport.current_pixmap and not self.viewport.current_pixmap.isNull():
+            shots_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "screenshots")
+            os.makedirs(shots_dir, exist_ok=True)
+            filename = f"faceswap_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            full_path = os.path.join(shots_dir, filename)
+            self.viewport.current_pixmap.save(full_path, "PNG")
+            self.status_bar.showMessage(f"✓ Snapshot saved: {filename}")
+        else:
+            self.status_bar.showMessage("No active frame to snapshot.")
+
+    def _on_export_video_clicked(self):
+        if not self.engine.has_source_face():
+            QMessageBox.warning(self, "No Source Face", "Please load a source face image first.")
+            return
+
+        if not self.active_video_path or not os.path.isfile(self.active_video_path):
+            QMessageBox.warning(self, "No Video File", "Please select a valid input video file first.")
+            return
+
+        # Choose destination
+        default_out = os.path.join(
+            os.path.dirname(self.active_video_path),
+            f"swapped_{os.path.basename(self.active_video_path)}"
+        )
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Save Swapped Video", default_out,
+            "MP4 Video (*.mp4)"
+        )
+        if not out_path:
+            return
+
+        # Pause live stream if currently running
+        if self.stream_worker.isRunning():
+            self._stop_stream()
+
+        dialog = ExportDialog(
+            parent=self,
+            processor=self.video_processor,
+            input_path=self.active_video_path,
+            output_path=out_path,
+            swap_all=self.chk_swap_all.isChecked(),
+            keep_mouth=self.chk_keep_mouth.isChecked(),
+            mouth_feather=self.slider_mouth_feather.value(),
+            face_feather=10
+        )
+        dialog.exec()
+
+    def closeEvent(self, event):
+        """Clean shutdown of background threads."""
+        if self.stream_worker.isRunning():
+            self.stream_worker.stop()
+        event.accept()

@@ -1,0 +1,28 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Large ONNX models (automatically downloaded on first run if missing)
+models/*.onnx
+models/*.safetensors
+models/buffalo_l/
+
+# Screen captures and user video exports
+screenshots/
+output/
+swapped_*.mp4
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.bak
