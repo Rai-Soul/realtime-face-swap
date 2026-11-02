@@ -171,6 +171,78 @@ class FaceEngine:
     def has_source_face(self) -> bool:
         return self.source_face is not None
 
+    def _suppress_overlapping_faces(
+        self,
+        faces: list,
+        iou_thresh: float = 0.35,
+        ioa_thresh: float = 0.40
+    ) -> list:
+        """
+        Suppresses false-positive overlapping and nested face detections.
+        Prevents duplicate artifacts (e.g. phantom miniature faces detected
+        on foreheads, hair bangs, or hands resting on the face).
+
+        Args:
+            faces: list of detected face objects with .bbox and optional .det_score
+            iou_thresh: maximum intersection-over-union before suppressing lower-confidence face
+            ioa_thresh: maximum intersection-over-area (containment) before suppressing nested face
+
+        Returns:
+            Deduplicated list of face objects.
+        """
+        if len(faces) <= 1:
+            return faces
+
+        # Sort candidate faces by confidence score descending
+        faces_sorted = sorted(faces, key=lambda f: getattr(f, 'det_score', 0.0), reverse=True)
+        kept_faces = []
+
+        for candidate in faces_sorted:
+            c_box = candidate.bbox
+            cx1, cy1, cx2, cy2 = float(c_box[0]), float(c_box[1]), float(c_box[2]), float(c_box[3])
+            c_area = max(0.0, cx2 - cx1) * max(0.0, cy2 - cy1)
+            if c_area <= 0:
+                continue
+
+            discard = False
+            for accepted in kept_faces:
+                a_box = accepted.bbox
+                ax1, ay1, ax2, ay2 = float(a_box[0]), float(a_box[1]), float(a_box[2]), float(a_box[3])
+                a_area = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+                if a_area <= 0:
+                    continue
+
+                # Intersection rectangle
+                ix1 = max(cx1, ax1)
+                iy1 = max(cy1, ay1)
+                ix2 = min(cx2, ax2)
+                iy2 = min(cy2, ay2)
+                iw = max(0.0, ix2 - ix1)
+                ih = max(0.0, iy2 - iy1)
+                inter_area = iw * ih
+
+                if inter_area <= 0:
+                    continue
+
+                union_area = c_area + a_area - inter_area
+                iou = inter_area / union_area if union_area > 0 else 0.0
+                ioa_candidate = inter_area / c_area
+                ioa_accepted = inter_area / a_area
+
+                # If candidate overlaps significantly or is heavily nested inside accepted face, discard it
+                if iou >= iou_thresh or ioa_candidate >= ioa_thresh or ioa_accepted >= ioa_thresh:
+                    logger.debug(
+                        f"Suppressed overlapping face: score={getattr(candidate, 'det_score', 0.0):.2f}, "
+                        f"IoU={iou:.2f}, IoA={ioa_candidate:.2f}"
+                    )
+                    discard = True
+                    break
+
+            if not discard:
+                kept_faces.append(candidate)
+
+        return kept_faces
+
     def process_frame(
         self,
         frame: np.ndarray,
@@ -182,7 +254,7 @@ class FaceEngine:
         face_sharpness: float = 0.5,
         color_match: bool = True,
         stabilize_face: bool = True,
-        det_thresh: float = 0.25
+        det_thresh: float = 0.45
     ):
         """
         Process a single target frame (from camera or video).
@@ -213,6 +285,9 @@ class FaceEngine:
         if not target_faces:
             latency = (time.perf_counter() - t0) * 1000
             return frame, 0, latency
+
+        # Suppress overlapping / nested duplicate face detections (e.g. phantom forehead/bangs faces)
+        target_faces = self._suppress_overlapping_faces(target_faces, iou_thresh=0.35, ioa_thresh=0.40)
 
         # Sort largest face first
         target_faces = sorted(
