@@ -61,6 +61,8 @@ class StreamWorker(QThread):
         self.color_match = True
         self.broadcast_vcam = True
         self.stabilize_face = True
+        self.track_body = False
+        self.body_tracker = None
 
         self._running = False
         self._cap = None
@@ -81,7 +83,9 @@ class StreamWorker(QThread):
         face_sharpness: float = 0.5,
         color_match: bool = True,
         broadcast_vcam: bool = True,
-        stabilize_face: bool = True
+        stabilize_face: bool = True,
+        track_body: bool = False,
+        body_tracker = None
     ):
         self.mode = mode
         self.camera_index = camera_index
@@ -97,6 +101,9 @@ class StreamWorker(QThread):
         self.color_match = color_match
         self.broadcast_vcam = broadcast_vcam
         self.stabilize_face = stabilize_face
+        self.track_body = track_body
+        if body_tracker is not None:
+            self.body_tracker = body_tracker
 
     def update_params(
         self,
@@ -108,11 +115,26 @@ class StreamWorker(QThread):
         face_sharpness: float = None,
         color_match: bool = None,
         broadcast_vcam: bool = None,
-        stabilize_face: bool = None
+        stabilize_face: bool = None,
+        track_body: bool = None
     ):
         """Update live swapping parameters without interrupting the stream."""
         self.swap_all = swap_all
         self.keep_mouth = keep_mouth
+        self.mouth_feather = mouth_feather
+        self.face_feather = face_feather
+        if chin_coverage is not None:
+            self.chin_coverage = chin_coverage
+        if face_sharpness is not None:
+            self.face_sharpness = face_sharpness
+        if color_match is not None:
+            self.color_match = color_match
+        if broadcast_vcam is not None:
+            self.broadcast_vcam = broadcast_vcam
+        if stabilize_face is not None:
+            self.stabilize_face = stabilize_face
+        if track_body is not None:
+            self.track_body = track_body
         self.mouth_feather = mouth_feather
         self.face_feather = face_feather
         if chin_coverage is not None:
@@ -193,6 +215,14 @@ class StreamWorker(QThread):
                     stabilize_face=self.stabilize_face
                 )
 
+                if self.track_body and self.body_tracker is not None:
+                    lmks, _ = self.body_tracker.track_frame(swapped)
+                    swapped = self.body_tracker.draw_skeleton(swapped, lmks)
+
+                if self.track_body and self.body_tracker is not None:
+                    lmks, _ = self.body_tracker.track_frame(swapped)
+                    swapped = self.body_tracker.draw_skeleton(swapped, lmks)
+
                 # FPS calculation
                 fps_counter += 1
                 now = time.perf_counter()
@@ -266,6 +296,10 @@ class StreamWorker(QThread):
                     color_match=self.color_match,
                     stabilize_face=self.stabilize_face
                 )
+
+                if self.track_body and self.body_tracker is not None:
+                    lmks, _ = self.body_tracker.track_frame(swapped)
+                    swapped = self.body_tracker.draw_skeleton(swapped, lmks)
 
                 fps_counter += 1
                 now = time.perf_counter()

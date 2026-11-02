@@ -9,9 +9,10 @@ venv/
 ENV/
 env/
 
-# Large ONNX models (automatically downloaded on first run if missing)
+# Large ONNX and Task models (automatically downloaded on first run if missing)
 models/*.onnx
 models/*.safetensors
+models/*.task
 models/buffalo_l/
 
 # Screen captures and user video exports

@@ -212,3 +212,88 @@ class VideoProcessor:
         except Exception as e:
             logger.warning(f"FFmpeg copy muxing failed: {e}")
             return False
+
+    def export_motion_tracking_video(
+        self,
+        input_path: str,
+        output_path: str,
+        motion_tracker,
+        openpose_black_bg: bool = True,
+        progress_callback: Optional[Callable[[int, int, float, float], None]] = None
+    ) -> bool:
+        """
+        Processes every frame of a video file with 33-joint full body motion tracking,
+        rendering a motion skeleton video (for MimicMotion / ControlNet OpenPose).
+        """
+        self._cancelled = False
+
+        if not os.path.isfile(input_path):
+            logger.error(f"Input video file not found: {input_path}")
+            return False
+
+        cap = cv2.VideoCapture(input_path)
+        if not cap.isOpened():
+            logger.error("Failed to open input video.")
+            return False
+
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+        logger.info(f"Extracting full-body motion: {input_path} ({width}x{height} @ {fps:.2f}fps)")
+
+        temp_dir = os.path.dirname(output_path) or "."
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_video_path = os.path.join(temp_dir, f"_temp_motion_{int(time.time())}.mp4")
+
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out_writer = cv2.VideoWriter(temp_video_path, fourcc, fps, (width, height))
+
+        if not out_writer.isOpened():
+            cap.release()
+            return False
+
+        frame_idx = 0
+        start_time = time.time()
+
+        try:
+            while cap.isOpened() and not self._cancelled:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+
+                lmks, _ = motion_tracker.track_frame(frame)
+
+                if openpose_black_bg:
+                    rendered = motion_tracker.generate_openpose_canvas(width, height, lmks)
+                else:
+                    rendered = motion_tracker.draw_skeleton(frame, lmks)
+
+                out_writer.write(rendered)
+                frame_idx += 1
+
+                if frame_idx % 5 == 0 or frame_idx == total_frames:
+                    elapsed = time.time() - start_time
+                    rolling_fps = frame_idx / max(elapsed, 0.001)
+                    remaining_frames = max(0, total_frames - frame_idx)
+                    eta = remaining_frames / max(rolling_fps, 0.001)
+
+                    if progress_callback:
+                        progress_callback(frame_idx, total_frames, rolling_fps, eta)
+        finally:
+            cap.release()
+            out_writer.release()
+
+        if self._cancelled:
+            if os.path.exists(temp_video_path):
+                os.remove(temp_video_path)
+            return False
+
+        # Encode with NVENC or libx264
+        self._mux_audio_with_ffmpeg(input_path, temp_video_path, output_path)
+        if os.path.exists(temp_video_path):
+            os.remove(temp_video_path)
+
+        logger.info(f"Motion tracking video exported to: {output_path}")
+        return True

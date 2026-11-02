@@ -21,6 +21,7 @@ from PyQt6.QtGui import QPixmap, QImage, QIcon, QPainter, QColor, QFont
 
 from core.face_engine import FaceEngine
 from core.video_processor import VideoProcessor
+from core.body_motion_tracker import BodyMotionTracker
 from core.hardware import get_hardware_info
 from gui.stream_worker import StreamWorker
 from gui.export_dialog import ExportDialog
@@ -128,6 +129,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.engine = face_engine
         self.video_processor = VideoProcessor(self.engine)
+        self.body_tracker = BodyMotionTracker()
         self.stream_worker = StreamWorker(self.engine)
 
         self.hardware_info = get_hardware_info()
@@ -267,6 +269,11 @@ class MainWindow(QMainWindow):
         self.btn_export_video.clicked.connect(self._on_export_video_clicked)
         vid_layout.addWidget(self.btn_export_video)
 
+        self.btn_export_motion = QPushButton("🦴 Export Motion Skeleton (DWPose/OpenPose)...")
+        self.btn_export_motion.setStyleSheet("background-color: #312e81; color: #a5b4fc; border-color: #6366f1;")
+        self.btn_export_motion.clicked.connect(self._on_export_motion_clicked)
+        vid_layout.addWidget(self.btn_export_motion)
+
         self.tab_input.addTab(tab_vid, "🎬 Video File")
 
         # Tab: Target Photo / Image
@@ -304,6 +311,13 @@ class MainWindow(QMainWindow):
         grp_features = QGroupBox("3. Swapping Features & Realism")
         feat_layout = QVBoxLayout(grp_features)
         feat_layout.setSpacing(10)
+
+        # Full-Body Motion Tracking
+        self.chk_track_body = QCheckBox("🦴 Full-Body Motion Tracking (33 Joints)")
+        self.chk_track_body.setChecked(False)
+        self.chk_track_body.setToolTip("Tracks 33 full-body joints and displays cyberpunk skeletal motion tracking on videos and photos.")
+        self.chk_track_body.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_track_body)
 
         # Multi-person toggle
         self.chk_swap_all = QCheckBox("👥 Swap All People (Multi-Person)")
@@ -567,6 +581,7 @@ class MainWindow(QMainWindow):
         c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
         broadcast_vcam = getattr(self, "chk_vcam", None) is not None and self.chk_vcam.isChecked()
         stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+        track_body = getattr(self, "chk_track_body", None) is not None and self.chk_track_body.isChecked()
         self.stream_worker.update_params(
             swap_all=swap_all,
             keep_mouth=keep_mouth,
@@ -576,7 +591,8 @@ class MainWindow(QMainWindow):
             face_sharpness=sharp,
             color_match=c_match,
             broadcast_vcam=broadcast_vcam,
-            stabilize_face=stabilize_face
+            stabilize_face=stabilize_face,
+            track_body=track_body
         )
 
         # If currently viewing Image Swap tab and an image is loaded, re-render immediately
@@ -644,6 +660,7 @@ class MainWindow(QMainWindow):
         sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
         c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
         stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+        track_body = getattr(self, "chk_track_body", None) is not None and self.chk_track_body.isChecked()
 
         if is_webcam:
             cam_idx = self.combo_cameras.currentData()
@@ -666,7 +683,9 @@ class MainWindow(QMainWindow):
                 face_sharpness=sharp,
                 color_match=c_match,
                 broadcast_vcam=self.chk_vcam.isChecked(),
-                stabilize_face=stabilize_face
+                stabilize_face=stabilize_face,
+                track_body=track_body,
+                body_tracker=self.body_tracker
             )
         else:
             if not self.active_video_path or not os.path.exists(self.active_video_path):
@@ -693,7 +712,9 @@ class MainWindow(QMainWindow):
                 face_sharpness=sharp,
                 color_match=c_match,
                 broadcast_vcam=self.chk_vcam.isChecked(),
-                stabilize_face=stabilize_face
+                stabilize_face=stabilize_face,
+                track_body=track_body,
+                body_tracker=self.body_tracker
             )
 
         self.btn_live.setText("⏹ STOP STREAM")
@@ -798,6 +819,12 @@ class MainWindow(QMainWindow):
             stabilize_face=False
         )
 
+        # Full-Body Motion Tracking Skeleton Overlay
+        if getattr(self, "chk_track_body", None) is not None and self.chk_track_body.isChecked():
+            lmks, _ = self.body_tracker.track_frame(swapped)
+            if lmks:
+                swapped = self.body_tracker.draw_skeleton(swapped, lmks)
+
         self.last_swapped_mat = swapped.copy()
         self.btn_save_image.setEnabled(True)
 
@@ -880,6 +907,60 @@ class MainWindow(QMainWindow):
             stabilize_face=stabilize
         )
         dialog.exec()
+
+    def _on_export_motion_clicked(self):
+        if not self.active_video_path or not os.path.isfile(self.active_video_path):
+            sample_vid = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "samples", "sample_video.mp4"
+            )
+            if os.path.exists(sample_vid):
+                self.active_video_path = sample_vid
+                self.lbl_video_name.setText("sample_video.mp4")
+            else:
+                QMessageBox.warning(self, "No Video File", "Please select a valid video file first.")
+                return
+
+        default_out = os.path.join(
+            os.path.dirname(self.active_video_path),
+            f"motion_skeleton_{os.path.basename(self.active_video_path)}"
+        )
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Save Motion Skeleton Video (DWPose/OpenPose)", default_out,
+            "MP4 Video (*.mp4)"
+        )
+        if not out_path:
+            return
+
+        if self.stream_worker.isRunning():
+            self._stop_stream()
+
+        self.status_bar.showMessage("Extracting 33-joint full-body motion sequence...")
+        QMessageBox.information(
+            self, "Extracting Motion",
+            "Full-body motion tracking is starting!\n\n"
+            "This will extract 33 skeletal joints across every frame of your video "
+            "and render an OpenPose/DWPose motion video ready for AI body-swapping diffusion models."
+        )
+
+        def cb(curr, total, fps, eta):
+            pct = int((curr / max(1, total)) * 100)
+            self.status_bar.showMessage(f"Tracking motion: {pct}% ({curr}/{total} frames) @ {fps:.1f} FPS, ETA: {eta:.0f}s")
+
+        ok = self.video_processor.export_motion_tracking_video(
+            input_path=self.active_video_path,
+            output_path=out_path,
+            motion_tracker=self.body_tracker,
+            openpose_black_bg=True,
+            progress_callback=cb
+        )
+
+        if ok:
+            self.status_bar.showMessage(f"✓ Motion tracking video exported: {os.path.basename(out_path)}")
+            QMessageBox.information(self, "Export Complete", f"Motion skeleton video exported successfully to:\n{out_path}")
+        else:
+            self.status_bar.showMessage("❌ Motion export failed or was cancelled.")
+            QMessageBox.critical(self, "Export Failed", "Could not export motion tracking video.")
 
     def closeEvent(self, event):
         """Clean shutdown of background threads."""
