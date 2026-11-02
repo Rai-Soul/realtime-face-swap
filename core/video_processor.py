@@ -31,6 +31,10 @@ class VideoProcessor:
         keep_mouth: bool = True,
         mouth_feather: int = 15,
         face_feather: int = 10,
+        chin_coverage: int = 15,
+        face_sharpness: float = 0.5,
+        color_match: bool = True,
+        stabilize_face: bool = True,
         progress_callback: Optional[Callable[[int, int, float, float], None]] = None
     ) -> bool:
         """
@@ -43,6 +47,10 @@ class VideoProcessor:
             keep_mouth: Whether to keep original mouths.
             mouth_feather: Feather radius for mouth mask.
             face_feather: Feather radius for face boundary.
+            chin_coverage: Extra coverage for chin/jawline stubble hiding.
+            face_sharpness: HD unsharp-mask strength.
+            color_match: Harmonize skin tone with ambient room lighting.
+            stabilize_face: Temporal landmark EMA smoothing.
             progress_callback: callback(current_frame, total_frames, current_fps, eta_seconds).
 
         Returns:
@@ -90,13 +98,17 @@ class VideoProcessor:
                 if not ret:
                     break
 
-                # Face swap
+                # Face swap with full settings
                 swapped, _, _ = self.engine.process_frame(
                     frame,
                     swap_all=swap_all,
                     keep_mouth=keep_mouth,
                     mouth_feather=mouth_feather,
-                    face_feather=face_feather
+                    face_feather=face_feather,
+                    chin_coverage=chin_coverage,
+                    face_sharpness=face_sharpness,
+                    color_match=color_match,
+                    stabilize_face=stabilize_face
                 )
 
                 out_writer.write(swapped)
@@ -122,7 +134,7 @@ class VideoProcessor:
                 os.remove(temp_video_path)
             return False
 
-        # Attempt to copy / mux audio track from original video using ffmpeg
+        # Attempt to encode and mux audio track from original video using ffmpeg
         mux_success = self._mux_audio_with_ffmpeg(input_path, temp_video_path, output_path)
 
         # If ffmpeg is not available or muxing fails, simply rename temp_video_path to output_path
@@ -138,13 +150,51 @@ class VideoProcessor:
         return True
 
     def _mux_audio_with_ffmpeg(self, input_video: str, swapped_video: str, final_output: str) -> bool:
-        """Use ffmpeg to mux original audio into the new swapped video."""
+        """Use ffmpeg to encode swapped video with GPU NVENC (or libx264) and mux original audio."""
         ffmpeg_bin = shutil.which("ffmpeg")
         if not ffmpeg_bin:
             return False
 
+        # 1. Try GPU hardware accelerated encoding with h264_nvenc
         try:
-            # cmd: ffmpeg -y -i swapped_video -i input_video -c:v copy -c:a aac -map 0:v:0 -map 1:a:0? -shortest final_output
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-i", swapped_video,
+                "-i", input_video,
+                "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18",
+                "-c:a", "aac", "-b:a", "192k",
+                "-map", "0:v:0",
+                "-map", "1:a:0?",
+                "-shortest",
+                final_output
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300)
+            if res.returncode == 0 and os.path.exists(final_output) and os.path.getsize(final_output) > 0:
+                return True
+        except Exception as e:
+            logger.warning(f"NVENC muxing failed ({e}), trying libx264...")
+
+        # 2. Fallback to CPU libx264 high quality
+        try:
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-i", swapped_video,
+                "-i", input_video,
+                "-c:v", "libx264", "-crf", "18", "-preset", "fast",
+                "-c:a", "aac", "-b:a", "192k",
+                "-map", "0:v:0",
+                "-map", "1:a:0?",
+                "-shortest",
+                final_output
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300)
+            if res.returncode == 0 and os.path.exists(final_output) and os.path.getsize(final_output) > 0:
+                return True
+        except Exception as e:
+            logger.warning(f"libx264 muxing failed ({e}), trying stream copy...")
+
+        # 3. Fallback to stream copy
+        try:
             cmd = [
                 ffmpeg_bin,
                 "-y",
@@ -160,5 +210,5 @@ class VideoProcessor:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
             return res.returncode == 0 and os.path.exists(final_output) and os.path.getsize(final_output) > 0
         except Exception as e:
-            logger.warning(f"FFmpeg audio muxing failed ({e}), falling back to video-only stream.")
+            logger.warning(f"FFmpeg copy muxing failed: {e}")
             return False

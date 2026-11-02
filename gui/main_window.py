@@ -132,6 +132,8 @@ class MainWindow(QMainWindow):
 
         self.hardware_info = get_hardware_info()
         self.active_video_path = ""
+        self.active_image_path = ""
+        self.active_image_mat = None
         self.last_swapped_mat = None
 
         self.setWindowTitle("FaceMorph Live — Real-Time Face Swapping")
@@ -266,6 +268,35 @@ class MainWindow(QMainWindow):
         vid_layout.addWidget(self.btn_export_video)
 
         self.tab_input.addTab(tab_vid, "🎬 Video File")
+
+        # Tab: Target Photo / Image
+        tab_img = QWidget()
+        img_layout = QVBoxLayout(tab_img)
+        img_layout.setSpacing(8)
+
+        img_btn_row = QHBoxLayout()
+        self.btn_select_image = QPushButton("🖼️ Browse Target Photo...")
+        self.btn_select_image.clicked.connect(self._on_select_image_clicked)
+        img_btn_row.addWidget(self.btn_select_image)
+        img_layout.addLayout(img_btn_row)
+
+        self.lbl_image_name = QLabel("No image selected")
+        self.lbl_image_name.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        img_layout.addWidget(self.lbl_image_name)
+
+        self.btn_swap_image = QPushButton("✨ Swap Face on Image")
+        self.btn_swap_image.setStyleSheet("background-color: #065f46; color: #34d399; border-color: #059669; font-weight: 600;")
+        self.btn_swap_image.clicked.connect(self._on_swap_image_clicked)
+        img_layout.addWidget(self.btn_swap_image)
+
+        self.btn_save_image = QPushButton("💾 Save Swapped Photo...")
+        self.btn_save_image.setStyleSheet("background-color: #1e3a5f; color: #38bdf8; border-color: #0284c7;")
+        self.btn_save_image.clicked.connect(self._on_save_image_clicked)
+        self.btn_save_image.setEnabled(False)
+        img_layout.addWidget(self.btn_save_image)
+
+        self.tab_input.addTab(tab_img, "🖼️ Photo / Image")
+        self.tab_input.currentChanged.connect(self._on_tab_changed)
         grp_feed_layout.addWidget(self.tab_input)
         sidebar_layout.addWidget(grp_feed)
 
@@ -548,6 +579,10 @@ class MainWindow(QMainWindow):
             stabilize_face=stabilize_face
         )
 
+        # If currently viewing Image Swap tab and an image is loaded, re-render immediately
+        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and getattr(self, "active_image_mat", None) is not None:
+            self._swap_current_image()
+
     def _on_perf_mode_changed(self, index: int):
         presets = [(320, 320), (480, 480), (640, 640)]
         self.engine.set_det_size(presets[index])
@@ -556,8 +591,41 @@ class MainWindow(QMainWindow):
     def _on_view_mode_changed(self, index: int):
         modes = ["swapped", "split", "original"]
         self.viewport.view_mode = modes[index]
+        # If in photo tab, refresh viewport immediately
+        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and getattr(self, "active_image_mat", None) is not None and getattr(self, "last_swapped_mat", None) is not None:
+            from gui.stream_worker import cv_mat_to_qimage
+            orig_qimg = cv_mat_to_qimage(self.active_image_mat)
+            swapped_qimg = cv_mat_to_qimage(self.last_swapped_mat)
+            self.viewport.update_frame(orig_qimg, swapped_qimg, self.viewport.hud_stats)
+
+    def _on_tab_changed(self, index: int):
+        if index == 0:  # Webcam
+            if not self.stream_worker.isRunning():
+                self.btn_live.setText("▶ START LIVE FEED")
+                self.btn_live.setObjectName("btn_live_start")
+                self.btn_live.setStyle(self.btn_live.style())
+            self.status_bar.showMessage("Webcam mode: Select camera and hit START LIVE FEED.")
+        elif index == 1:  # Video File
+            if not self.stream_worker.isRunning():
+                self.btn_live.setText("▶ PLAY VIDEO STREAM")
+                self.btn_live.setObjectName("btn_live_start")
+                self.btn_live.setStyle(self.btn_live.style())
+            self.status_bar.showMessage("Video file mode: Browse a video file to play or export.")
+        elif index == 2:  # Photo / Image
+            if self.stream_worker.isRunning():
+                self._stop_stream()
+            self.btn_live.setText("✨ SWAP PHOTO NOW")
+            self.btn_live.setObjectName("btn_live_start")
+            self.btn_live.setStyle(self.btn_live.style())
+            self.status_bar.showMessage("Photo mode: Browse a target photo and hit 'Swap Face on Image'.")
+            if getattr(self, "active_image_mat", None) is not None:
+                self._swap_current_image()
 
     def _toggle_live_stream(self):
+        if self.tab_input.currentIndex() == 2:
+            self._swap_current_image()
+            return
+
         if self.stream_worker.isRunning():
             self._stop_stream()
         else:
@@ -668,6 +736,105 @@ class MainWindow(QMainWindow):
         else:
             self.status_bar.showMessage("No active frame to snapshot.")
 
+    def _on_select_image_clicked(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Target Photo", "",
+            "Image Files (*.jpg *.jpeg *.png *.webp *.bmp)"
+        )
+        if path:
+            self.active_image_path = path
+            self.lbl_image_name.setText(os.path.basename(path))
+            mat = cv2.imread(path)
+            if mat is None:
+                QMessageBox.warning(self, "Invalid Image", "Could not load image file.")
+                return
+            self.active_image_mat = mat
+            self.status_bar.showMessage(f"Loaded target image: {os.path.basename(path)}")
+            self._swap_current_image()
+
+    def _on_swap_image_clicked(self):
+        self._swap_current_image()
+
+    def _swap_current_image(self):
+        if not self.engine.has_source_face():
+            QMessageBox.warning(
+                self, "No Source Face",
+                "Please upload a source face picture first before swapping."
+            )
+            return
+
+        if self.active_image_mat is None:
+            # Check if sample image exists
+            sample_img = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "samples", "person1.jpg"
+            )
+            if os.path.exists(sample_img):
+                self.active_image_path = sample_img
+                self.lbl_image_name.setText("person1.jpg (Sample)")
+                self.active_image_mat = cv2.imread(sample_img)
+            else:
+                QMessageBox.warning(self, "No Image Selected", "Please select a target photo first.")
+                return
+
+        # Gather settings
+        swap_all = self.chk_swap_all.isChecked()
+        keep_mouth = self.chk_keep_mouth.isChecked()
+        mouth_feather = self.slider_mouth_feather.value()
+        chin_cov = self.slider_chin.value() if hasattr(self, "slider_chin") else 15
+        sharp = (self.slider_sharp.value() / 100.0) if hasattr(self, "slider_sharp") else 0.5
+        c_match = self.chk_color_match.isChecked() if hasattr(self, "chk_color_match") else True
+
+        # Process frame using the engine
+        swapped, n_faces, lat = self.engine.process_frame(
+            self.active_image_mat.copy(),
+            swap_all=swap_all,
+            keep_mouth=keep_mouth,
+            mouth_feather=mouth_feather,
+            face_feather=10,
+            chin_coverage=chin_cov,
+            face_sharpness=sharp,
+            color_match=c_match,
+            stabilize_face=False
+        )
+
+        self.last_swapped_mat = swapped.copy()
+        self.btn_save_image.setEnabled(True)
+
+        from gui.stream_worker import cv_mat_to_qimage
+        orig_qimg = cv_mat_to_qimage(self.active_image_mat)
+        swapped_qimg = cv_mat_to_qimage(swapped)
+
+        stats = {
+            "fps": 1000.0 / max(1.0, lat),
+            "latency_ms": lat,
+            "faces": n_faces,
+            "mode": "Image",
+            "resolution": f"{swapped.shape[1]}x{swapped.shape[0]}"
+        }
+
+        self.viewport.update_frame(orig_qimg, swapped_qimg, stats)
+        self.status_bar.showMessage(f"✓ Photo swapped: {n_faces} face(s) processed in {lat:.0f} ms.")
+
+    def _on_save_image_clicked(self):
+        if self.last_swapped_mat is None:
+            QMessageBox.warning(self, "No Swapped Image", "Please swap a photo first before saving.")
+            return
+
+        default_name = "swapped_photo.png"
+        if self.active_image_path:
+            base = os.path.splitext(os.path.basename(self.active_image_path))[0]
+            default_name = f"swapped_{base}.png"
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Swapped Photo", default_name,
+            "PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;WebP Image (*.webp)"
+        )
+        if path:
+            cv2.imwrite(path, self.last_swapped_mat)
+            self.status_bar.showMessage(f"✓ Swapped photo saved to: {path}")
+            QMessageBox.information(self, "Saved", f"Swapped image saved successfully to:\n{path}")
+
     def _on_export_video_clicked(self):
         if not self.engine.has_source_face():
             QMessageBox.warning(self, "No Source Face", "Please load a source face image first.")
@@ -693,6 +860,11 @@ class MainWindow(QMainWindow):
         if self.stream_worker.isRunning():
             self._stop_stream()
 
+        chin_cov = getattr(self, "slider_chin", None) and self.slider_chin.value() or 15
+        sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
+        c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
+        stabilize = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+
         dialog = ExportDialog(
             parent=self,
             processor=self.video_processor,
@@ -701,7 +873,11 @@ class MainWindow(QMainWindow):
             swap_all=self.chk_swap_all.isChecked(),
             keep_mouth=self.chk_keep_mouth.isChecked(),
             mouth_feather=self.slider_mouth_feather.value(),
-            face_feather=10
+            face_feather=10,
+            chin_coverage=chin_cov,
+            face_sharpness=sharp,
+            color_match=c_match,
+            stabilize_face=stabilize
         )
         dialog.exec()
 

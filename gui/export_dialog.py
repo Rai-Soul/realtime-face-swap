@@ -27,7 +27,11 @@ class ExportWorker(QThread):
         swap_all: bool,
         keep_mouth: bool,
         mouth_feather: int,
-        face_feather: int
+        face_feather: int,
+        chin_coverage: int = 15,
+        face_sharpness: float = 0.5,
+        color_match: bool = True,
+        stabilize_face: bool = True
     ):
         super().__init__()
         self.processor = processor
@@ -37,6 +41,10 @@ class ExportWorker(QThread):
         self.keep_mouth = keep_mouth
         self.mouth_feather = mouth_feather
         self.face_feather = face_feather
+        self.chin_coverage = chin_coverage
+        self.face_sharpness = face_sharpness
+        self.color_match = color_match
+        self.stabilize_face = stabilize_face
 
     def run(self):
         def cb(curr, total, fps, eta):
@@ -49,6 +57,10 @@ class ExportWorker(QThread):
             keep_mouth=self.keep_mouth,
             mouth_feather=self.mouth_feather,
             face_feather=self.face_feather,
+            chin_coverage=self.chin_coverage,
+            face_sharpness=self.face_sharpness,
+            color_match=self.color_match,
+            stabilize_face=self.stabilize_face,
             progress_callback=cb
         )
 
@@ -68,7 +80,11 @@ class ExportDialog(QDialog):
         swap_all: bool,
         keep_mouth: bool,
         mouth_feather: int,
-        face_feather: int
+        face_feather: int,
+        chin_coverage: int = 15,
+        face_sharpness: float = 0.5,
+        color_match: bool = True,
+        stabilize_face: bool = True
     ):
         super().__init__(parent)
         self.processor = processor
@@ -126,7 +142,11 @@ class ExportDialog(QDialog):
         # Start worker thread
         self.worker = ExportWorker(
             processor, input_path, output_path,
-            swap_all, keep_mouth, mouth_feather, face_feather
+            swap_all, keep_mouth, mouth_feather, face_feather,
+            chin_coverage=chin_coverage,
+            face_sharpness=face_sharpness,
+            color_match=color_match,
+            stabilize_face=stabilize_face
         )
         self.worker.progress_updated.connect(self._on_progress)
         self.worker.finished_success.connect(self._on_success)
