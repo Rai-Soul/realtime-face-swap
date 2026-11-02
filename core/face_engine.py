@@ -371,32 +371,82 @@ class FaceEngine:
             blurred = cv2.GaussianBlur(processed_fake, (0, 0), 2.0)
             processed_fake = cv2.addWeighted(processed_fake, 1.0 + strength, blurred, -strength, 0)
 
-        # 3. Precision anatomical mask with zero-seam chin coverage
-        mask_128 = np.zeros((128, 128), dtype=np.float32)
-        # Keep ellipse comfortably within bounds: max cy+v_rad = 66 + 52 = 118 (< 128)
-        cy = min(66, 62 + int(chin_coverage * 0.12))
-        v_rad = min(52, 48 + int(chin_coverage * 0.14))
-        cv2.ellipse(mask_128, (64, cy), (50, v_rad), 0, 0, 360, 1.0, -1)
+        # 3. Precision anatomical mask
+        # Dynamic landmark-guided mask in target image space prevents the mask from overflowing
+        # into hair, curtains, or background when a person tilts their head back, pitches up, or turns sideways.
+        has_landmarks = hasattr(target_face, "landmark_2d_106") and target_face.landmark_2d_106 is not None
+        if has_landmarks:
+            lmk = target_face.landmark_2d_106
+            jaw = lmk[0:33]
+            eb_left = lmk[33:43]
+            eb_right = lmk[43:52]
 
-        # Smooth border falloff to guarantee mask fades to strictly 0 before any boundary
-        fade = 8
-        for i in range(fade):
-            factor = 0.5 * (1.0 - np.cos(np.pi * i / fade))
-            mask_128[i, :] *= factor
-            mask_128[127 - i, :] *= factor
-            mask_128[:, i] *= factor
-            mask_128[:, 127 - i] *= factor
+            # Vector from mouth center to eye center (points upward along face axis)
+            eye_center = (lmk[87:97].mean(axis=0) + lmk[97:106].mean(axis=0)) * 0.5
+            mouth_center = lmk[52:72].mean(axis=0)
+            up_vec = eye_center - mouth_center
+            up_len = np.linalg.norm(up_vec)
+            up_unit = up_vec / up_len if up_len > 1e-4 else np.array([0.0, -1.0])
 
-        mask_128 = cv2.GaussianBlur(mask_128, (11, 11), 4)
-        mask_128[:2, :] = 0.0
-        mask_128[-2:, :] = 0.0
-        mask_128[:, :2] = 0.0
-        mask_128[:, -2:] = 0.0
+            # Dynamic forehead height: proportional to eye-to-mouth distance and perspective foreshortening
+            # When the head tilts backward (pitch up), up_len naturally foreshortens, preventing
+            # the mask from ever overflowing the forehead into hair, curtains, or background!
+            forehead_h = up_len * 0.52
+
+            all_eyebrows = np.vstack([eb_left, eb_right])
+            forehead_pts = all_eyebrows + up_unit * forehead_h
+
+            # Chin coverage adjustment
+            if chin_coverage > 0:
+                down_unit = -up_unit
+                chin_pts = lmk[12:21] + down_unit * (chin_coverage * 0.25)
+                all_face_pts = np.vstack([lmk[0:12], chin_pts, lmk[21:33], forehead_pts[::-1]])
+            else:
+                all_face_pts = np.vstack([jaw, forehead_pts[::-1]])
+
+            hull = cv2.convexHull(all_face_pts.astype(np.int32))
+
+            warped_mask = np.zeros((h, w), dtype=np.float32)
+            cv2.fillConvexPoly(warped_mask, hull, 1.0)
+
+            # Erode slightly from boundary for smooth blending, then feather with Gaussian blur
+            k_erode = max(3, int(min(h, w) * 0.012))
+            if k_erode % 2 == 0:
+                k_erode += 1
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_erode, k_erode))
+            warped_mask = cv2.erode(warped_mask, kernel, iterations=1)
+
+            k_blur = max(9, int(min(h, w) * 0.035))
+            if k_blur % 2 == 0:
+                k_blur += 1
+            warped_mask = cv2.GaussianBlur(warped_mask, (k_blur, k_blur), k_blur / 3.0)
+            warped_mask = np.clip(warped_mask, 0.0, 1.0)[:, :, None]
+        else:
+            # Fallback for faces without 106 landmarks: warped ellipse in 128x128 space
+            mask_128 = np.zeros((128, 128), dtype=np.float32)
+            cy = min(66, 62 + int(chin_coverage * 0.12))
+            v_rad = min(52, 48 + int(chin_coverage * 0.14))
+            cv2.ellipse(mask_128, (64, cy), (50, v_rad), 0, 0, 360, 1.0, -1)
+
+            fade = 8
+            for i in range(fade):
+                factor = 0.5 * (1.0 - np.cos(np.pi * i / fade))
+                mask_128[i, :] *= factor
+                mask_128[127 - i, :] *= factor
+                mask_128[:, i] *= factor
+                mask_128[:, 127 - i] *= factor
+
+            mask_128 = cv2.GaussianBlur(mask_128, (11, 11), 4)
+            mask_128[:2, :] = 0.0
+            mask_128[-2:, :] = 0.0
+            mask_128[:, :2] = 0.0
+            mask_128[:, -2:] = 0.0
+
+            warped_mask = cv2.warpAffine(mask_128, IM, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+            warped_mask = np.clip(warped_mask, 0.0, 1.0)[:, :, None]
 
         # Warp fake face with BORDER_REPLICATE (never clamps to black border)
         warped_fake = cv2.warpAffine(processed_fake, IM, (w, h), borderMode=cv2.BORDER_REPLICATE)
-        warped_mask = cv2.warpAffine(mask_128, IM, (w, h), borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
-        warped_mask = np.clip(warped_mask, 0.0, 1.0)[:, :, None]
 
         # Alpha composite
         blended = (warped_fake * warped_mask + target_img * (1.0 - warped_mask)).astype(np.uint8)
