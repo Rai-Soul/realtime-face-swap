@@ -254,7 +254,8 @@ class MainWindow(QMainWindow):
         thumb_row.addWidget(self.lbl_thumb)
 
         src_btn_col = QVBoxLayout()
-        self.btn_upload_face = QPushButton("📁 Upload Face...")
+        self.btn_upload_face = QPushButton("📁 Upload Face(s)...")
+        self.btn_upload_face.setToolTip("Upload one or multiple photos to build an averaged multi-photo identity")
         self.btn_upload_face.clicked.connect(self._on_upload_face_clicked)
         src_btn_col.addWidget(self.btn_upload_face)
 
@@ -653,12 +654,33 @@ class MainWindow(QMainWindow):
                 self._load_face_from_path(sample_path)
 
     def _on_upload_face_clicked(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select Face Image", "",
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Select Face Image(s)", "",
             "Image Files (*.jpg *.jpeg *.png *.webp *.bmp)"
         )
-        if path:
-            self._load_face_from_path(path)
+        if paths:
+            if len(paths) == 1:
+                self._load_face_from_path(paths[0])
+            else:
+                self._load_faces_from_paths(paths)
+
+    def _load_faces_from_paths(self, paths: list):
+        self.lbl_face_status.setText(f"Analyzing {len(paths)} photos...")
+        self.lbl_face_status.setStyleSheet("color: #E2E8F0;")
+        ok, count, thumb, msg = self.engine.load_source_faces(paths)
+        if ok and thumb is not None:
+            rgb_thumb = cv2.cvtColor(thumb, cv2.COLOR_BGR2RGB)
+            h, w, ch = rgb_thumb.shape
+            qimg = QImage(rgb_thumb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+            pix = QPixmap.fromImage(qimg).scaled(110, 110, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.lbl_thumb.setPixmap(pix)
+            self.lbl_face_status.setText(f"✓ {msg}")
+            self.lbl_face_status.setStyleSheet("color: #10B981; font-weight: 600;")
+            self.status_bar.showMessage(f"Identity built from {count} photos")
+        else:
+            self.lbl_face_status.setText(f"❌ {msg}")
+            self.lbl_face_status.setStyleSheet("color: #EF4444;")
+            QMessageBox.warning(self, "Face Detection Failed", msg)
 
     def _on_sample_face_selected(self, index: int):
         if index <= 0:

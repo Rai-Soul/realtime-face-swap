@@ -178,6 +178,98 @@ class FaceEngine:
 
         return True, len(faces), self.source_thumbnail, f"Custom face loaded! ({len(faces)} face(s) found)"
 
+    def load_source_faces(self, image_inputs: list):
+        """
+        Load multiple source face photos and average their L2-normalized
+        ArcFace embeddings to construct a robust multi-photo identity vector.
+        Cancels out single-photo lighting, shadow, and angle bias.
+        """
+        if not image_inputs:
+            return False, 0, None, "No images provided."
+
+        if not isinstance(image_inputs, (list, tuple)):
+            image_inputs = [image_inputs]
+
+        embeddings = []
+        base_face = None
+        base_img = None
+
+        for item in image_inputs:
+            if isinstance(item, str):
+                if not os.path.isfile(item):
+                    continue
+                img = cv2.imread(item)
+                if img is None:
+                    continue
+            else:
+                img = item
+
+            # Multi-pass detection
+            faces = self.source_analyzer.get(img)
+            if not faces:
+                h, w = img.shape[:2]
+                pad = int(max(h, w) * 0.35)
+                padded = cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=[128, 128, 128])
+                faces = self.source_analyzer.get(padded)
+            if not faces:
+                h, w = img.shape[:2]
+                scaled = cv2.resize(img, (max(512, w * 3), max(512, h * 3)), interpolation=cv2.INTER_CUBIC)
+                faces = self.source_analyzer.get(scaled)
+
+            if faces:
+                faces = sorted(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]), reverse=True)
+                largest = faces[0]
+                if hasattr(largest, "normed_embedding") and largest.normed_embedding is not None:
+                    embeddings.append(largest.normed_embedding)
+                    if base_face is None:
+                        from insightface.app.common import Face
+                        base_face = Face(largest)
+                        base_img = img
+
+        if not embeddings or base_face is None:
+            self.source_face = None
+            self.source_thumbnail = None
+            return False, 0, None, f"No face could be detected in any of the {len(image_inputs)} image(s)."
+
+        # Compute average of normalized embeddings and re-normalize onto unit hypersphere
+        avg_emb = np.mean(embeddings, axis=0)
+        norm = np.linalg.norm(avg_emb)
+        if norm > 1e-6:
+            avg_normed = (avg_emb / norm).astype(np.float32)
+        else:
+            avg_normed = embeddings[0].astype(np.float32)
+
+        base_face.embedding = avg_normed
+        base_face.num_averaged = len(embeddings)
+        self.source_face = base_face
+
+        # Generate thumbnail from base_img
+        try:
+            bbox = self.source_face.bbox.astype(int)
+            h, w = base_img.shape[:2]
+            x1 = max(0, min(bbox[0], w - 1))
+            y1 = max(0, min(bbox[1], h - 1))
+            x2 = max(x1 + 1, min(bbox[2], w))
+            y2 = max(y1 + 1, min(bbox[3], h))
+            bw, bh = x2 - x1, y2 - y1
+            cx, cy = x1 + bw // 2, y1 + bh // 2
+            side = int(max(bw, bh) * 1.3)
+            tx1 = max(0, cx - side // 2)
+            ty1 = max(0, cy - side // 2)
+            tx2 = min(w, tx1 + side)
+            ty2 = min(h, ty1 + side)
+            crop = base_img[ty1:ty2, tx1:tx2]
+            if crop.size > 0:
+                self.source_thumbnail = cv2.resize(crop, (180, 180), interpolation=cv2.INTER_AREA)
+            else:
+                self.source_thumbnail = cv2.resize(base_img, (180, 180), interpolation=cv2.INTER_AREA)
+        except Exception:
+            self.source_thumbnail = cv2.resize(base_img, (180, 180), interpolation=cv2.INTER_AREA)
+
+        msg = f"Identity built from {len(embeddings)} photos"
+        logger.info(msg)
+        return True, len(embeddings), self.source_thumbnail, msg
+
     def has_source_face(self) -> bool:
         return self.source_face is not None
 
