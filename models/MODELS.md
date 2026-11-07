@@ -41,3 +41,13 @@ This document registers all official neural network models utilized by FaceMorph
 - **License**: **Apache-2.0**
 - **File Size**: 9,398,198 bytes (~8.9 MB)
 - **SHA256**: `4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad`
+
+---
+
+## Evaluated & Skipped Models (License Audit)
+
+### HyperSwap 256 (`hyperswap_1a_256`, `hyperswap_1b_256`, `hyperswap_1c_256`)
+- **Evaluation Status**: **SKIPPED**
+- **Reason**: FaceFusion distributes HyperSwap weights under the **ResearchRAIL** license framework.
+  - Unlike open commercial licenses (MIT, Apache-2.0, BSD), ResearchRAIL restricts commercial deployment, imposes specific behavioral covenants, and limits redistribution.
+  - In strict compliance with Safety Rule 4 ("Check licenses... skip it if unclear or license blocks it"), downloading and bundling HyperSwap was rejected to keep the desktop app safe and legally compliant. Defaulting remains cleanly on `inswapper_128.onnx`.
