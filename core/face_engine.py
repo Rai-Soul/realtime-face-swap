@@ -75,6 +75,10 @@ class FaceEngine:
         self.source_face = None
         self.source_thumbnail = None
 
+        # 3D Morph & 360° Multi-Angle Pose Engine
+        from core.morph_3d_engine import Morph3DEngine
+        self.morph_3d = Morph3DEngine(face_analyzer=self.source_analyzer)
+
         # Temporal smoothing caches
         self.prev_M = {}
         self.prev_lab_mean = {}
@@ -254,16 +258,19 @@ class FaceEngine:
         face_sharpness: float = 0.5,
         color_match: bool = True,
         stabilize_face: bool = True,
-        det_thresh: float = 0.45
+        det_thresh: float = 0.45,
+        enable_3d_morph: bool = False,
+        draw_3d_axes: bool = False,
+        draw_3d_cube: bool = False
     ):
         """
         Process a single target frame (from camera or video).
         Swaps face(s) with the loaded source face using superior anatomical chin coverage,
-        crisp HD details, and temporal landmark stabilization.
+        crisp HD details, temporal landmark stabilization, and optional 3D perspective morphing.
         """
         t0 = time.perf_counter()
 
-        if self.source_face is None:
+        if self.source_face is None and not self.morph_3d.angle_bank:
             latency = (time.perf_counter() - t0) * 1000
             return frame, 0, latency
 
@@ -304,8 +311,23 @@ class FaceEngine:
         # Sequential swap of each detected face
         for idx, face in enumerate(faces_to_swap):
             try:
-                # 1. Swapper inference (direct neural swap)
-                bgr_fake, M = self.swapper.get(output, face, self.source_face, paste_back=False)
+                # 3D Head Pose Estimation & Multi-Angle Source Selection
+                active_source = self.source_face
+                pose_ok = False
+                yaw, pitch, roll, rvec, tvec = 0.0, 0.0, 0.0, None, None
+
+                if enable_3d_morph or draw_3d_axes or draw_3d_cube:
+                    pose_ok, yaw, pitch, roll, rvec, tvec = self.morph_3d.estimate_head_pose(face, frame.shape)
+                    if enable_3d_morph and pose_ok:
+                        active_source, _ = self.morph_3d.get_best_source_face(
+                            yaw, pitch, fallback_face=self.source_face, blend=True
+                        )
+
+                if active_source is None:
+                    continue
+
+                # 1. Swapper inference (direct neural swap with perspective-matched 3D face)
+                bgr_fake, M = self.swapper.get(output, face, active_source, paste_back=False)
 
                 # 2. Smooth affine transform M temporally to eliminate micro-jitter when finger touches face
                 if idx in self.prev_M:
@@ -323,6 +345,13 @@ class FaceEngine:
                 # 4. Optional: keep original mouth
                 if keep_mouth and "landmark_2d_106" in face:
                     output = self._blend_original_mouth(orig_frame, output, face, feather=mouth_feather)
+
+                # 5. Optional: 3D Spatial Wireframe & Coordinate Axes Overlay
+                if pose_ok and (draw_3d_axes or draw_3d_cube):
+                    output = self.morph_3d.draw_3d_pose_overlay(
+                        output, face, yaw, pitch, roll, rvec, tvec,
+                        draw_axes=draw_3d_axes, draw_cube=draw_3d_cube, draw_hud=True
+                    )
             except Exception as e:
                 logger.warning(f"Failed to swap face: {e}")
 

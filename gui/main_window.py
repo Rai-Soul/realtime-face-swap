@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
 
         self.hardware_info = get_hardware_info()
         self.active_video_path = ""
+        self.active_3d_video_path = ""
         self.active_image_path = ""
         self.active_image_mat = None
         self.last_swapped_mat = None
@@ -275,6 +276,81 @@ class MainWindow(QMainWindow):
         vid_layout.addWidget(self.btn_export_motion)
 
         self.tab_input.addTab(tab_vid, "🎬 Video File")
+
+        # Tab: 3D Morph (360° Multi-Angle Face Modeling & Morphing)
+        tab_3d = QWidget()
+        layout_3d = QVBoxLayout(tab_3d)
+        layout_3d.setSpacing(8)
+
+        # 1. 360° Angle Bank
+        box_bank = QGroupBox("1. 360° Source Face Bank")
+        bank_layout = QVBoxLayout(box_bank)
+        bank_layout.setSpacing(6)
+
+        btn_bank_row = QHBoxLayout()
+        self.btn_load_angle_photos = QPushButton("📂 Load Angle Photos...")
+        self.btn_load_angle_photos.setToolTip("Select photos of your face at different angles (Front, Profiles, Tilt Up)")
+        self.btn_load_angle_photos.clicked.connect(self._on_load_angle_photos_clicked)
+        btn_bank_row.addWidget(self.btn_load_angle_photos)
+
+        self.btn_load_360_video = QPushButton("🎥 Load 360° Video...")
+        self.btn_load_360_video.setToolTip("Select a short 360° video selfie clip turning your head")
+        self.btn_load_360_video.clicked.connect(self._on_load_360_video_clicked)
+        btn_bank_row.addWidget(self.btn_load_360_video)
+        bank_layout.addLayout(btn_bank_row)
+
+        self.lbl_angle_status = QLabel("Bank: Front: ❌ | Left: ❌ | Right: ❌ | Up: ❌")
+        self.lbl_angle_status.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: 600;")
+        bank_layout.addWidget(self.lbl_angle_status)
+        layout_3d.addWidget(box_bank)
+
+        # 2. Target Driving Video
+        box_3d_target = QGroupBox("2. Target Driving Video")
+        target_3d_layout = QVBoxLayout(box_3d_target)
+        target_3d_layout.setSpacing(6)
+
+        btn_target_row = QHBoxLayout()
+        self.btn_select_3d_video = QPushButton("🎬 Browse Driving Video...")
+        self.btn_select_3d_video.clicked.connect(self._on_select_3d_video_clicked)
+        btn_target_row.addWidget(self.btn_select_3d_video)
+        target_3d_layout.addLayout(btn_target_row)
+
+        self.lbl_3d_video_name = QLabel("No video selected (uses camera stream)")
+        self.lbl_3d_video_name.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        target_3d_layout.addWidget(self.lbl_3d_video_name)
+        layout_3d.addWidget(box_3d_target)
+
+        # 3. 3D Spatial & Overlay Options
+        box_3d_opts = QGroupBox("3. 3D Morph Controls")
+        opts_3d_layout = QVBoxLayout(box_3d_opts)
+        opts_3d_layout.setSpacing(6)
+
+        self.chk_3d_dynamic_morph = QCheckBox("🔄 Dynamic 3D Angle Morphing")
+        self.chk_3d_dynamic_morph.setChecked(True)
+        self.chk_3d_dynamic_morph.setToolTip("Smoothly blends source face angles based on target head yaw & pitch.")
+        self.chk_3d_dynamic_morph.toggled.connect(self._on_params_changed)
+        opts_3d_layout.addWidget(self.chk_3d_dynamic_morph)
+
+        self.chk_3d_draw_axes = QCheckBox("📐 3D Coordinate Axes (X, Y, Z)")
+        self.chk_3d_draw_axes.setChecked(True)
+        self.chk_3d_draw_axes.setToolTip("Renders 3D coordinate axes (Red=X, Green=Y, Cyan=Z depth) on the face.")
+        self.chk_3d_draw_axes.toggled.connect(self._on_params_changed)
+        opts_3d_layout.addWidget(self.chk_3d_draw_axes)
+
+        self.chk_3d_draw_cube = QCheckBox("📦 3D Bounding Wireframe Box")
+        self.chk_3d_draw_cube.setChecked(False)
+        self.chk_3d_draw_cube.setToolTip("Renders a 3D bounding wireframe box showing head orientation.")
+        self.chk_3d_draw_cube.toggled.connect(self._on_params_changed)
+        opts_3d_layout.addWidget(self.chk_3d_draw_cube)
+        layout_3d.addWidget(box_3d_opts)
+
+        # 4. Actions
+        self.btn_export_3d_video = QPushButton("💾 Export 3D Morphed Video...")
+        self.btn_export_3d_video.setStyleSheet("background-color: #312e81; color: #a5b4fc; border-color: #6366f1; font-weight: 600;")
+        self.btn_export_3d_video.clicked.connect(self._on_export_3d_video_clicked)
+        layout_3d.addWidget(self.btn_export_3d_video)
+
+        self.tab_input.addTab(tab_3d, "🎭 3D Morph")
 
         # Tab: Target Photo / Image
         tab_img = QWidget()
@@ -582,6 +658,10 @@ class MainWindow(QMainWindow):
         broadcast_vcam = getattr(self, "chk_vcam", None) is not None and self.chk_vcam.isChecked()
         stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
         track_body = getattr(self, "chk_track_body", None) is not None and self.chk_track_body.isChecked()
+        enable_3d = (hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and hasattr(self, "chk_3d_dynamic_morph") and self.chk_3d_dynamic_morph.isChecked())
+        draw_axes = (hasattr(self, "chk_3d_draw_axes") and self.chk_3d_draw_axes.isChecked())
+        draw_cube = (hasattr(self, "chk_3d_draw_cube") and self.chk_3d_draw_cube.isChecked())
+
         self.stream_worker.update_params(
             swap_all=swap_all,
             keep_mouth=keep_mouth,
@@ -592,11 +672,14 @@ class MainWindow(QMainWindow):
             color_match=c_match,
             broadcast_vcam=broadcast_vcam,
             stabilize_face=stabilize_face,
-            track_body=track_body
+            track_body=track_body,
+            enable_3d_morph=enable_3d,
+            draw_3d_axes=draw_axes,
+            draw_3d_cube=draw_cube
         )
 
         # If currently viewing Image Swap tab and an image is loaded, re-render immediately
-        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and getattr(self, "active_image_mat", None) is not None:
+        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 3 and getattr(self, "active_image_mat", None) is not None:
             self._swap_current_image()
 
     def _on_perf_mode_changed(self, index: int):
@@ -608,7 +691,7 @@ class MainWindow(QMainWindow):
         modes = ["swapped", "split", "original"]
         self.viewport.view_mode = modes[index]
         # If in photo tab, refresh viewport immediately
-        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and getattr(self, "active_image_mat", None) is not None and getattr(self, "last_swapped_mat", None) is not None:
+        if hasattr(self, "tab_input") and self.tab_input.currentIndex() == 3 and getattr(self, "active_image_mat", None) is not None and getattr(self, "last_swapped_mat", None) is not None:
             from gui.stream_worker import cv_mat_to_qimage
             orig_qimg = cv_mat_to_qimage(self.active_image_mat)
             swapped_qimg = cv_mat_to_qimage(self.last_swapped_mat)
@@ -627,7 +710,13 @@ class MainWindow(QMainWindow):
                 self.btn_live.setObjectName("btn_live_start")
                 self.btn_live.setStyle(self.btn_live.style())
             self.status_bar.showMessage("Video file mode: Browse a video file to play or export.")
-        elif index == 2:  # Photo / Image
+        elif index == 2:  # 3D Morph
+            if not self.stream_worker.isRunning():
+                self.btn_live.setText("▶ PLAY 3D MORPH STREAM")
+                self.btn_live.setObjectName("btn_live_start")
+                self.btn_live.setStyle(self.btn_live.style())
+            self.status_bar.showMessage("3D Morph mode: 360° multi-angle face modeling and perspective-guided morphing.")
+        elif index == 3:  # Photo / Image
             if self.stream_worker.isRunning():
                 self._stop_stream()
             self.btn_live.setText("✨ SWAP PHOTO NOW")
@@ -638,7 +727,7 @@ class MainWindow(QMainWindow):
                 self._swap_current_image()
 
     def _toggle_live_stream(self):
-        if self.tab_input.currentIndex() == 2:
+        if self.tab_input.currentIndex() == 3:
             self._swap_current_image()
             return
 
@@ -648,26 +737,29 @@ class MainWindow(QMainWindow):
             self._start_stream()
 
     def _start_stream(self):
-        if not self.engine.has_source_face():
+        if not self.engine.has_source_face() and not self.engine.morph_3d.angle_bank:
             QMessageBox.warning(
                 self, "No Source Face",
-                "Please upload a source face picture first before starting the live stream."
+                "Please upload a source face picture or load 3D angle photos first before starting the live stream."
             )
             return
 
-        is_webcam = (self.tab_input.currentIndex() == 0)
+        tab_idx = self.tab_input.currentIndex()
         chin_cov = getattr(self, "slider_chin", None) and self.slider_chin.value() or 15
         sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
         c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
         stabilize_face = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
         track_body = getattr(self, "chk_track_body", None) is not None and self.chk_track_body.isChecked()
 
-        if is_webcam:
+        enable_3d = (tab_idx == 2 and getattr(self, "chk_3d_dynamic_morph", None) is not None and self.chk_3d_dynamic_morph.isChecked())
+        draw_axes = getattr(self, "chk_3d_draw_axes", None) is not None and self.chk_3d_draw_axes.isChecked()
+        draw_cube = getattr(self, "chk_3d_draw_cube", None) is not None and self.chk_3d_draw_cube.isChecked()
+
+        if tab_idx == 0:  # Webcam
             cam_idx = self.combo_cameras.currentData()
             if cam_idx is None:
                 cam_idx = 0
 
-            # Resolution
             res_idx = self.combo_resolution.currentIndex()
             resolutions = [(640, 480), (1280, 720), (1920, 1080)]
             res = resolutions[res_idx]
@@ -685,11 +777,13 @@ class MainWindow(QMainWindow):
                 broadcast_vcam=self.chk_vcam.isChecked(),
                 stabilize_face=stabilize_face,
                 track_body=track_body,
-                body_tracker=self.body_tracker
+                body_tracker=self.body_tracker,
+                enable_3d_morph=False,
+                draw_3d_axes=False,
+                draw_3d_cube=False
             )
-        else:
+        elif tab_idx == 1:  # Video File
             if not self.active_video_path or not os.path.exists(self.active_video_path):
-                # Check if sample video exists
                 sample_vid = os.path.join(
                     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "samples", "sample_video.mp4"
@@ -714,13 +808,59 @@ class MainWindow(QMainWindow):
                 broadcast_vcam=self.chk_vcam.isChecked(),
                 stabilize_face=stabilize_face,
                 track_body=track_body,
-                body_tracker=self.body_tracker
+                body_tracker=self.body_tracker,
+                enable_3d_morph=False,
+                draw_3d_axes=False,
+                draw_3d_cube=False
             )
+        elif tab_idx == 2:  # 3D Morph Tab
+            target_vid = self.active_3d_video_path or self.active_video_path
+            if target_vid and os.path.exists(target_vid):
+                self.stream_worker.configure(
+                    mode="video",
+                    video_path=target_vid,
+                    loop_video=True,
+                    swap_all=self.chk_swap_all.isChecked(),
+                    keep_mouth=self.chk_keep_mouth.isChecked(),
+                    mouth_feather=self.slider_mouth_feather.value(),
+                    chin_coverage=chin_cov,
+                    face_sharpness=sharp,
+                    color_match=c_match,
+                    broadcast_vcam=self.chk_vcam.isChecked(),
+                    stabilize_face=stabilize_face,
+                    track_body=track_body,
+                    body_tracker=self.body_tracker,
+                    enable_3d_morph=enable_3d,
+                    draw_3d_axes=draw_axes,
+                    draw_3d_cube=draw_cube
+                )
+            else:
+                # Live webcam with 3D Morph
+                cam_idx = self.combo_cameras.currentData() or 0
+                res = (640, 480)
+                self.stream_worker.configure(
+                    mode="webcam",
+                    camera_index=cam_idx,
+                    resolution=res,
+                    swap_all=self.chk_swap_all.isChecked(),
+                    keep_mouth=self.chk_keep_mouth.isChecked(),
+                    mouth_feather=self.slider_mouth_feather.value(),
+                    chin_coverage=chin_cov,
+                    face_sharpness=sharp,
+                    color_match=c_match,
+                    broadcast_vcam=self.chk_vcam.isChecked(),
+                    stabilize_face=stabilize_face,
+                    track_body=track_body,
+                    body_tracker=self.body_tracker,
+                    enable_3d_morph=enable_3d,
+                    draw_3d_axes=draw_axes,
+                    draw_3d_cube=draw_cube
+                )
 
         self.btn_live.setText("⏹ STOP STREAM")
         self.btn_live.setObjectName("btn_live_stop")
         self.btn_live.setStyle(self.btn_live.style())
-        self.status_bar.showMessage("Starting stream...")
+        self.status_bar.showMessage("Starting 3D stream..." if tab_idx == 2 else "Starting stream...")
         self.stream_worker.start()
 
     def _stop_stream(self):
@@ -961,6 +1101,137 @@ class MainWindow(QMainWindow):
         else:
             self.status_bar.showMessage("❌ Motion export failed or was cancelled.")
             QMessageBox.critical(self, "Export Failed", "Could not export motion tracking video.")
+
+    # --- 3D Morph Tab Handlers ---
+
+    def _on_load_angle_photos_clicked(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Select 3D Source Face Angle Photos", "",
+            "Image Files (*.jpg *.jpeg *.png *.webp);;All Files (*)"
+        )
+        if not files:
+            return
+
+        loaded_count = 0
+        for fpath in files:
+            ok, msg, entry = self.engine.morph_3d.add_source_face(fpath)
+            if ok:
+                loaded_count += 1
+                # If primary source face is empty, set it
+                if self.engine.source_face is None:
+                    self.engine.source_face = entry.face_obj
+                    self.engine.source_thumbnail = entry.thumbnail
+                    self._update_source_face_ui(entry.thumbnail, f"3D Bank Face ({entry.label})")
+
+        self._update_3d_bank_status_label()
+        self.status_bar.showMessage(f"Loaded {loaded_count} angle(s) into 360° Source Face Bank.")
+        QMessageBox.information(
+            self, "3D Angle Bank Updated",
+            f"Successfully registered {loaded_count} face angle(s) into the 3D Face Bank!"
+        )
+
+    def _on_load_360_video_clicked(self):
+        fpath, _ = QFileDialog.getOpenFileName(
+            self, "Select 360° Selfie Video Clip", "",
+            "Video Files (*.mp4 *.avi *.mov *.mkv);;All Files (*)"
+        )
+        if not fpath:
+            return
+
+        self.status_bar.showMessage("Sampling 360° video for key angles...")
+        count = self.engine.morph_3d.load_bank_from_video(fpath, max_frames=120)
+
+        if count > 0 and self.engine.source_face is None and self.engine.morph_3d.angle_bank:
+            first_entry = self.engine.morph_3d.angle_bank[0]
+            self.engine.source_face = first_entry.face_obj
+            self.engine.source_thumbnail = first_entry.thumbnail
+            self._update_source_face_ui(first_entry.thumbnail, "3D Bank Primary Face")
+
+        self._update_3d_bank_status_label()
+        self.status_bar.showMessage(f"Extracted {count} key 3D angle(s) from selfie video.")
+        QMessageBox.information(
+            self, "360° Video Processed",
+            f"Extracted {count} key 3D angles (Front, Left, Right, Tilt Up) from your video!"
+        )
+
+    def _on_select_3d_video_clicked(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Driving Video for 3D Morph", "",
+            "Video Files (*.mp4 *.avi *.mov *.mkv);;All Files (*)"
+        )
+        if not path:
+            return
+
+        self.active_3d_video_path = path
+        self.lbl_3d_video_name.setText(os.path.basename(path))
+        self.status_bar.showMessage(f"Selected driving video: {os.path.basename(path)}")
+
+    def _on_export_3d_video_clicked(self):
+        if not self.engine.has_source_face() and not self.engine.morph_3d.angle_bank:
+            QMessageBox.warning(self, "No Source Face", "Please load source angle photo(s) first.")
+            return
+
+        target_vid = self.active_3d_video_path or self.active_video_path
+        if not target_vid or not os.path.isfile(target_vid):
+            sample_vid = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "samples", "sample_video.mp4"
+            )
+            if os.path.exists(sample_vid):
+                target_vid = sample_vid
+            else:
+                QMessageBox.warning(self, "No Video File", "Please select a driving video for 3D Morph first.")
+                return
+
+        default_out = os.path.join(
+            os.path.dirname(target_vid),
+            f"3d_morphed_{os.path.basename(target_vid)}"
+        )
+        out_path, _ = QFileDialog.getSaveFileName(
+            self, "Save 3D Morphed Video", default_out,
+            "MP4 Video (*.mp4)"
+        )
+        if not out_path:
+            return
+
+        if self.stream_worker.isRunning():
+            self._stop_stream()
+
+        chin_cov = getattr(self, "slider_chin", None) and self.slider_chin.value() or 15
+        sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
+        c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
+        stabilize = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+
+        dialog = ExportDialog(
+            parent=self,
+            processor=self.video_processor,
+            input_path=target_vid,
+            output_path=out_path,
+            swap_all=self.chk_swap_all.isChecked(),
+            keep_mouth=self.chk_keep_mouth.isChecked(),
+            mouth_feather=self.slider_mouth_feather.value(),
+            face_feather=10,
+            chin_coverage=chin_cov,
+            face_sharpness=sharp,
+            color_match=c_match,
+            stabilize_face=stabilize,
+            enable_3d_morph=self.chk_3d_dynamic_morph.isChecked(),
+            draw_3d_axes=self.chk_3d_draw_axes.isChecked(),
+            draw_3d_cube=self.chk_3d_draw_cube.isChecked()
+        )
+        dialog.exec()
+
+    def _update_3d_bank_status_label(self):
+        summary = self.engine.morph_3d.get_coverage_summary()
+        f_icon = "✅" if summary["Frontal"] else "❌"
+        l_icon = "✅" if summary["Left Profile"] else "❌"
+        r_icon = "✅" if summary["Right Profile"] else "❌"
+        u_icon = "✅" if summary["Tilt Up"] else "❌"
+        total = summary["Total"]
+
+        self.lbl_angle_status.setText(
+            f"Bank: Front: {f_icon} | Left: {l_icon} | Right: {r_icon} | Up: {u_icon} ({total} angle{'s' if total != 1 else ''})"
+        )
 
     def closeEvent(self, event):
         """Clean shutdown of background threads."""

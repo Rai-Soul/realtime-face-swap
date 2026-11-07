@@ -31,7 +31,10 @@ class ExportWorker(QThread):
         chin_coverage: int = 15,
         face_sharpness: float = 0.5,
         color_match: bool = True,
-        stabilize_face: bool = True
+        stabilize_face: bool = True,
+        enable_3d_morph: bool = False,
+        draw_3d_axes: bool = False,
+        draw_3d_cube: bool = False
     ):
         super().__init__()
         self.processor = processor
@@ -45,6 +48,9 @@ class ExportWorker(QThread):
         self.face_sharpness = face_sharpness
         self.color_match = color_match
         self.stabilize_face = stabilize_face
+        self.enable_3d_morph = enable_3d_morph
+        self.draw_3d_axes = draw_3d_axes
+        self.draw_3d_cube = draw_3d_cube
 
     def run(self):
         def cb(curr, total, fps, eta):
@@ -61,6 +67,9 @@ class ExportWorker(QThread):
             face_sharpness=self.face_sharpness,
             color_match=self.color_match,
             stabilize_face=self.stabilize_face,
+            enable_3d_morph=self.enable_3d_morph,
+            draw_3d_axes=self.draw_3d_axes,
+            draw_3d_cube=self.draw_3d_cube,
             progress_callback=cb
         )
 
@@ -84,12 +93,15 @@ class ExportDialog(QDialog):
         chin_coverage: int = 15,
         face_sharpness: float = 0.5,
         color_match: bool = True,
-        stabilize_face: bool = True
+        stabilize_face: bool = True,
+        enable_3d_morph: bool = False,
+        draw_3d_axes: bool = False,
+        draw_3d_cube: bool = False
     ):
         super().__init__(parent)
         self.processor = processor
         self.output_path = output_path
-        self.setWindowTitle("Exporting Swapped Video")
+        self.setWindowTitle("Exporting 3D Swapped Video" if enable_3d_morph else "Exporting Swapped Video")
         self.setFixedSize(480, 220)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
@@ -146,7 +158,10 @@ class ExportDialog(QDialog):
             chin_coverage=chin_coverage,
             face_sharpness=face_sharpness,
             color_match=color_match,
-            stabilize_face=stabilize_face
+            stabilize_face=stabilize_face,
+            enable_3d_morph=enable_3d_morph,
+            draw_3d_axes=draw_3d_axes,
+            draw_3d_cube=draw_3d_cube
         )
         self.worker.progress_updated.connect(self._on_progress)
         self.worker.finished_success.connect(self._on_success)

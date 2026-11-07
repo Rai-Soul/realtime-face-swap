@@ -85,7 +85,10 @@ class StreamWorker(QThread):
         broadcast_vcam: bool = True,
         stabilize_face: bool = True,
         track_body: bool = False,
-        body_tracker = None
+        body_tracker = None,
+        enable_3d_morph: bool = False,
+        draw_3d_axes: bool = False,
+        draw_3d_cube: bool = False
     ):
         self.mode = mode
         self.camera_index = camera_index
@@ -102,6 +105,9 @@ class StreamWorker(QThread):
         self.broadcast_vcam = broadcast_vcam
         self.stabilize_face = stabilize_face
         self.track_body = track_body
+        self.enable_3d_morph = enable_3d_morph
+        self.draw_3d_axes = draw_3d_axes
+        self.draw_3d_cube = draw_3d_cube
         if body_tracker is not None:
             self.body_tracker = body_tracker
 
@@ -116,7 +122,10 @@ class StreamWorker(QThread):
         color_match: bool = None,
         broadcast_vcam: bool = None,
         stabilize_face: bool = None,
-        track_body: bool = None
+        track_body: bool = None,
+        enable_3d_morph: bool = None,
+        draw_3d_axes: bool = None,
+        draw_3d_cube: bool = None
     ):
         """Update live swapping parameters without interrupting the stream."""
         self.swap_all = swap_all
@@ -135,6 +144,12 @@ class StreamWorker(QThread):
             self.stabilize_face = stabilize_face
         if track_body is not None:
             self.track_body = track_body
+        if enable_3d_morph is not None:
+            self.enable_3d_morph = enable_3d_morph
+        if draw_3d_axes is not None:
+            self.draw_3d_axes = draw_3d_axes
+        if draw_3d_cube is not None:
+            self.draw_3d_cube = draw_3d_cube
         self.mouth_feather = mouth_feather
         self.face_feather = face_feather
         if chin_coverage is not None:
@@ -212,7 +227,10 @@ class StreamWorker(QThread):
                     chin_coverage=self.chin_coverage,
                     face_sharpness=self.face_sharpness,
                     color_match=self.color_match,
-                    stabilize_face=self.stabilize_face
+                    stabilize_face=self.stabilize_face,
+                    enable_3d_morph=getattr(self, "enable_3d_morph", False),
+                    draw_3d_axes=getattr(self, "draw_3d_axes", False),
+                    draw_3d_cube=getattr(self, "draw_3d_cube", False)
                 )
 
                 if self.track_body and self.body_tracker is not None:
@@ -294,7 +312,10 @@ class StreamWorker(QThread):
                     chin_coverage=self.chin_coverage,
                     face_sharpness=self.face_sharpness,
                     color_match=self.color_match,
-                    stabilize_face=self.stabilize_face
+                    stabilize_face=self.stabilize_face,
+                    enable_3d_morph=getattr(self, "enable_3d_morph", False),
+                    draw_3d_axes=getattr(self, "draw_3d_axes", False),
+                    draw_3d_cube=getattr(self, "draw_3d_cube", False)
                 )
 
                 if self.track_body and self.body_tracker is not None:

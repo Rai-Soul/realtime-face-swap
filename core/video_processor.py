@@ -35,6 +35,9 @@ class VideoProcessor:
         face_sharpness: float = 0.5,
         color_match: bool = True,
         stabilize_face: bool = True,
+        enable_3d_morph: bool = False,
+        draw_3d_axes: bool = False,
+        draw_3d_cube: bool = False,
         progress_callback: Optional[Callable[[int, int, float, float], None]] = None
     ) -> bool:
         """
@@ -108,7 +111,10 @@ class VideoProcessor:
                     chin_coverage=chin_coverage,
                     face_sharpness=face_sharpness,
                     color_match=color_match,
-                    stabilize_face=stabilize_face
+                    stabilize_face=stabilize_face,
+                    enable_3d_morph=enable_3d_morph,
+                    draw_3d_axes=draw_3d_axes,
+                    draw_3d_cube=draw_3d_cube
                 )
 
                 out_writer.write(swapped)
