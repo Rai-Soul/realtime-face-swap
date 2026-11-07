@@ -1,0 +1,14 @@
+{
+  "device": "NVIDIA GeForce RTX 5060 Ti",
+  "active_provider": "CUDAExecutionProvider",
+  "source_photo": "samples/person1.jpg",
+  "test_video": "samples/sample_video.mp4",
+  "total_frames": 90,
+  "fps": 9.83,
+  "p50_latency_ms": 100.91,
+  "p95_latency_ms": 116.56,
+  "mean_similarity": 0.6738,
+  "min_similarity": 0.6473,
+  "max_similarity": 0.7005,
+  "timestamp": "2026-11-07 22:35:39"
+}
