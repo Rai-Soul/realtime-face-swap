@@ -4,6 +4,7 @@ MainWindow: The primary GUI application window for FaceMorph Live.
 
 import os
 import sys
+import subprocess
 import time
 import platform
 import logging
@@ -157,11 +158,24 @@ class MainWindow(QMainWindow):
         # 1. Top Header Bar
         header = QHBoxLayout()
         header.setContentsMargins(4, 0, 4, 4)
+        header.setSpacing(10)
 
-        lbl_logo = QLabel("🎭 FaceMorph Live")
+        # Application Logo Image
+        logo_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "assets", "logo.png"
+        )
+        if os.path.exists(logo_path):
+            self.setWindowIcon(QIcon(logo_path))
+            lbl_icon = QLabel()
+            pix = QPixmap(logo_path).scaled(34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            lbl_icon.setPixmap(pix)
+            header.addWidget(lbl_icon)
+
+        lbl_logo = QLabel("FaceMorph Live")
         lbl_logo.setObjectName("header_title")
-        lbl_sub = QLabel("Real-Time Face Swapper")
-        lbl_sub.setStyleSheet("color: #64748B; font-size: 13px; margin-left: 8px;")
+        lbl_sub = QLabel("Real-Time AI Face Swapper & 360° 3D Morph")
+        lbl_sub.setStyleSheet("color: #64748B; font-size: 13px; margin-left: 6px;")
         header.addWidget(lbl_logo)
         header.addWidget(lbl_sub)
         header.addStretch()
@@ -170,6 +184,49 @@ class MainWindow(QMainWindow):
         lbl_badge = QLabel(f"⚡ {self.hardware_info['badge']}")
         lbl_badge.setObjectName("badge_gpu")
         header.addWidget(lbl_badge)
+
+        # Quick Restart Button
+        self.btn_restart = QPushButton("🔄 Restart")
+        self.btn_restart.setToolTip("Quick Restart: Refresh GPU memory and reload application without closing terminal")
+        self.btn_restart.setStyleSheet("""
+            QPushButton {
+                background-color: #1e293b;
+                color: #38bdf8;
+                border: 1px solid #0284c7;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-weight: 600;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #0284c7;
+                color: #ffffff;
+            }
+        """)
+        self.btn_restart.clicked.connect(self._on_restart_app_clicked)
+        header.addWidget(self.btn_restart)
+
+        # Help / About Button
+        self.btn_help = QPushButton("❓ Help")
+        self.btn_help.setToolTip("Open User Guide, Neural Architecture Specs, and About Information")
+        self.btn_help.setStyleSheet("""
+            QPushButton {
+                background-color: #1e293b;
+                color: #a5b4fc;
+                border: 1px solid #6366f1;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-weight: 600;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #6366f1;
+                color: #ffffff;
+            }
+        """)
+        self.btn_help.clicked.connect(self._on_show_help_about_clicked)
+        header.addWidget(self.btn_help)
+
         main_layout.addLayout(header)
 
         # 2. Main Body: Left Sidebar (Controls) + Right Area (Video Viewport)
@@ -1232,6 +1289,37 @@ class MainWindow(QMainWindow):
         self.lbl_angle_status.setText(
             f"Bank: Front: {f_icon} | Left: {l_icon} | Right: {r_icon} | Up: {u_icon} ({total} angle{'s' if total != 1 else ''})"
         )
+
+    def _on_restart_app_clicked(self):
+        """Cleanly restart the FaceMorph Live application."""
+        reply = QMessageBox.question(
+            self, "Restart FaceMorph Live",
+            "Are you sure you want to restart FaceMorph Live?\n\nThis will refresh GPU memory, reload code updates, and restart cleanly.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        # Stop background streaming worker
+        if self.stream_worker.isRunning():
+            self.stream_worker.stop()
+            self.stream_worker.wait(1000)
+
+        # Launch fresh instance
+        python_exe = sys.executable
+        main_py = os.path.abspath(sys.argv[0])
+        subprocess.Popen([python_exe, main_py], cwd=os.path.dirname(main_py))
+
+        # Exit current instance
+        from PyQt6.QtWidgets import QApplication
+        QApplication.quit()
+
+    def _on_show_help_about_clicked(self):
+        """Display the About & Help modal dialog."""
+        from gui.about_dialog import AboutHelpDialog
+        dialog = AboutHelpDialog(parent=self, hardware_info=self.hardware_info)
+        dialog.exec()
 
     def closeEvent(self, event):
         """Clean shutdown of background threads."""
