@@ -66,6 +66,26 @@ def get_available_providers():
     return ort.get_available_providers()
 
 
+def is_tensorrt_available() -> bool:
+    """
+    Check if TensorRT is supported by ONNX Runtime AND the underlying
+    TensorRT runtime libraries (nvinfer_10.dll / nvinfer.dll) are accessible.
+    Prevents noisy C++ stderr warnings when TensorRT DLLs are absent.
+    """
+    if "TensorrtExecutionProvider" not in get_available_providers():
+        return False
+    if platform.system() == "Windows":
+        import ctypes.util
+        if ctypes.util.find_library("nvinfer_10") or ctypes.util.find_library("nvinfer"):
+            return True
+        for p in os.environ.get("PATH", "").split(os.pathsep):
+            if p and os.path.isdir(p):
+                if os.path.isfile(os.path.join(p, "nvinfer_10.dll")) or os.path.isfile(os.path.join(p, "nvinfer.dll")):
+                    return True
+        return False
+    return True
+
+
 _trt_verified = None
 
 def get_provider_chain():
@@ -81,9 +101,8 @@ def get_provider_chain():
     """
     global _trt_verified
     disable_trt = os.environ.get("FACESWAP_DISABLE_TRT", "").strip() == "1"
-    available = get_available_providers()
 
-    if not disable_trt and "TensorrtExecutionProvider" in available:
+    if not disable_trt and is_tensorrt_available():
         if _trt_verified is None:
             cache_path = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
