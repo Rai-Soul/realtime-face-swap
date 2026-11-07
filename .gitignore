@@ -14,6 +14,7 @@ models/*.onnx
 models/*.safetensors
 models/*.task
 models/buffalo_l/
+models/trt_cache/
 
 # Screen captures and user video exports
 screenshots/

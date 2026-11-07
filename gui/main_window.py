@@ -598,7 +598,17 @@ class MainWindow(QMainWindow):
         # 3. Status Bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Ready. Load a source face image and hit 'START LIVE FEED'.")
+        if getattr(self.engine, "is_tensorrt", False):
+            cache_dir = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "models", "trt_cache"
+            )
+            if not os.path.exists(cache_dir) or not os.listdir(cache_dir):
+                self.status_bar.showMessage("Building TensorRT engine (first run only)…")
+            else:
+                self.status_bar.showMessage("⚡ TensorRT FP16 Engine Active with Cache.")
+        else:
+            self.status_bar.showMessage("Ready. Load a source face image and hit 'START LIVE FEED'.")
 
     def _connect_signals(self):
         self.stream_worker.frame_ready.connect(self._on_frame_ready)

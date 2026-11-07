@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from core.hardware import get_best_provider, setup_cuda_dlls
+from core.hardware import get_best_provider, get_provider_chain, setup_cuda_dlls
 
 setup_cuda_dlls()
 
@@ -28,16 +28,22 @@ INSWAPPER_FILENAME = "inswapper_128.onnx"
 
 
 class FaceEngine:
-    def __init__(self, provider: str = None, models_dir: str = None, det_size: tuple = (320, 320)):
+    def __init__(self, provider = None, providers: list = None, models_dir: str = None, det_size: tuple = (320, 320)):
         self.models_dir = models_dir or DEFAULT_MODEL_DIR
         os.makedirs(self.models_dir, exist_ok=True)
         self.inswapper_path = os.path.join(self.models_dir, INSWAPPER_FILENAME)
 
         # Provider selection
-        self.provider = provider or get_best_provider()
-        self.providers = [self.provider]
-        if "CPUExecutionProvider" not in self.providers:
-            self.providers.append("CPUExecutionProvider")
+        if providers is not None:
+            self.providers = providers
+        elif provider is not None:
+            self.providers = [provider, "CPUExecutionProvider"] if provider != "CPUExecutionProvider" else ["CPUExecutionProvider"]
+        else:
+            self.providers = get_provider_chain()
+
+        first_p = self.providers[0]
+        self.provider = first_p[0] if isinstance(first_p, tuple) else first_p
+        self.is_tensorrt = (self.provider == "TensorrtExecutionProvider")
 
         logger.info(f"Initializing FaceEngine with providers: {self.providers}")
 

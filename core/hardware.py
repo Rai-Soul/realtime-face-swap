@@ -66,6 +66,66 @@ def get_available_providers():
     return ort.get_available_providers()
 
 
+_trt_verified = None
+
+def get_provider_chain():
+    """
+    Returns the optimal provider chain for ONNX Runtime sessions.
+    If TensorRT is available, verified, and not disabled by FACESWAP_DISABLE_TRT=1:
+        [("TensorrtExecutionProvider", {
+            "trt_fp16_enable": True,
+            "trt_engine_cache_enable": True,
+            "trt_engine_cache_path": "models/trt_cache"
+        }), "CUDAExecutionProvider", "CPUExecutionProvider"]
+    Otherwise falls back to the existing CUDA -> DirectML -> CPU logic.
+    """
+    global _trt_verified
+    disable_trt = os.environ.get("FACESWAP_DISABLE_TRT", "").strip() == "1"
+    available = get_available_providers()
+
+    if not disable_trt and "TensorrtExecutionProvider" in available:
+        if _trt_verified is None:
+            cache_path = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "models", "trt_cache"
+            )
+            os.makedirs(cache_path, exist_ok=True)
+            trt_spec = (
+                "TensorrtExecutionProvider",
+                {
+                    "trt_fp16_enable": True,
+                    "trt_engine_cache_enable": True,
+                    "trt_engine_cache_path": cache_path,
+                }
+            )
+            _trt_verified = _verify_provider(trt_spec)
+
+        if _trt_verified:
+            cache_path = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "models", "trt_cache"
+            )
+            trt_spec = (
+                "TensorrtExecutionProvider",
+                {
+                    "trt_fp16_enable": True,
+                    "trt_engine_cache_enable": True,
+                    "trt_engine_cache_path": cache_path,
+                }
+            )
+            logger.info("TensorRT FP16 provider chain activated.")
+            return [trt_spec, "CUDAExecutionProvider", "CPUExecutionProvider"]
+
+    best = get_best_provider()
+    if best == "CUDAExecutionProvider":
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    elif best == "CoreMLExecutionProvider":
+        return ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    elif best == "DirectMLExecutionProvider":
+        return ["DirectMLExecutionProvider", "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
+
+
 def get_best_provider():
     """
     Automatically select the optimal Execution Provider for the current OS and hardware.
@@ -97,7 +157,7 @@ def get_best_provider():
     return "CPUExecutionProvider"
 
 
-def _verify_provider(provider_name: str) -> bool:
+def _verify_provider(provider_name) -> bool:
     """Test if provider initializes cleanly on dummy graph."""
     try:
         from onnx import helper, TensorProto
@@ -107,7 +167,8 @@ def _verify_provider(provider_name: str) -> bool:
         graph = helper.make_graph([node], 'test', [X], [Y])
         model = helper.make_model(graph, opset_imports=[helper.make_opsetid('', 14)], ir_version=7)
         sess = ort.InferenceSession(model.SerializeToString(), providers=[provider_name])
-        return provider_name in sess.get_providers()
+        p_name = provider_name[0] if isinstance(provider_name, tuple) else provider_name
+        return p_name in sess.get_providers()
     except Exception as e:
         logger.warning(f"Verification of {provider_name} failed: {e}")
         return False
@@ -117,6 +178,8 @@ def get_hardware_info():
     """
     Returns a dictionary of hardware metadata for GUI display.
     """
+    chain = get_provider_chain()
+    primary = chain[0][0] if isinstance(chain[0], tuple) else chain[0]
     best_provider = get_best_provider()
     system = platform.system()
     gpu_name = None
@@ -159,20 +222,23 @@ def get_hardware_info():
 
     # Friendly badge
     provider_labels = {
+        "TensorrtExecutionProvider": "NVIDIA TensorRT FP16 (Engine Cache)",
         "CUDAExecutionProvider": "NVIDIA CUDA (RTX Acceleration)",
         "CoreMLExecutionProvider": "Apple Silicon (CoreML Neural Engine)",
         "DirectMLExecutionProvider": "DirectX DirectML (GPU)",
         "CPUExecutionProvider": "CPU (Universal Fallback)",
     }
 
-    badge = f"{gpu_name} • {provider_labels.get(best_provider, best_provider)}"
+    badge = f"{gpu_name} • {provider_labels.get(primary, primary)}"
 
     return {
         "device_name": gpu_name,
-        "active_provider": best_provider,
-        "friendly_label": provider_labels.get(best_provider, best_provider),
+        "active_provider": primary,
+        "fallback_provider": best_provider,
+        "provider_chain": chain,
+        "friendly_label": provider_labels.get(primary, primary),
         "badge": badge,
-        "is_gpu_accelerated": best_provider in ("CUDAExecutionProvider", "CoreMLExecutionProvider", "DirectMLExecutionProvider"),
+        "is_gpu_accelerated": primary in ("TensorrtExecutionProvider", "CUDAExecutionProvider", "CoreMLExecutionProvider", "DirectMLExecutionProvider"),
     }
 
 
