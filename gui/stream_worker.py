@@ -63,6 +63,8 @@ class StreamWorker(QThread):
         self.stabilize_face = True
         self.track_body = False
         self.body_tracker = None
+        self.enable_enhancer = False
+        self.enhancer_blend = 0.8
 
         self._running = False
         self._cap = None
@@ -88,7 +90,9 @@ class StreamWorker(QThread):
         body_tracker = None,
         enable_3d_morph: bool = False,
         draw_3d_axes: bool = False,
-        draw_3d_cube: bool = False
+        draw_3d_cube: bool = False,
+        enable_enhancer: bool = False,
+        enhancer_blend: float = 0.8
     ):
         self.mode = mode
         self.camera_index = camera_index
@@ -108,6 +112,8 @@ class StreamWorker(QThread):
         self.enable_3d_morph = enable_3d_morph
         self.draw_3d_axes = draw_3d_axes
         self.draw_3d_cube = draw_3d_cube
+        self.enable_enhancer = enable_enhancer
+        self.enhancer_blend = enhancer_blend
         if body_tracker is not None:
             self.body_tracker = body_tracker
 
@@ -125,7 +131,9 @@ class StreamWorker(QThread):
         track_body: bool = None,
         enable_3d_morph: bool = None,
         draw_3d_axes: bool = None,
-        draw_3d_cube: bool = None
+        draw_3d_cube: bool = None,
+        enable_enhancer: bool = None,
+        enhancer_blend: float = None
     ):
         """Update live swapping parameters without interrupting the stream."""
         self.swap_all = swap_all
@@ -138,6 +146,22 @@ class StreamWorker(QThread):
             self.face_sharpness = face_sharpness
         if color_match is not None:
             self.color_match = color_match
+        if broadcast_vcam is not None:
+            self.broadcast_vcam = broadcast_vcam
+        if stabilize_face is not None:
+            self.stabilize_face = stabilize_face
+        if track_body is not None:
+            self.track_body = track_body
+        if enable_3d_morph is not None:
+            self.enable_3d_morph = enable_3d_morph
+        if draw_3d_axes is not None:
+            self.draw_3d_axes = draw_3d_axes
+        if draw_3d_cube is not None:
+            self.draw_3d_cube = draw_3d_cube
+        if enable_enhancer is not None:
+            self.enable_enhancer = enable_enhancer
+        if enhancer_blend is not None:
+            self.enhancer_blend = enhancer_blend
         if broadcast_vcam is not None:
             self.broadcast_vcam = broadcast_vcam
         if stabilize_face is not None:
@@ -230,7 +254,9 @@ class StreamWorker(QThread):
                     stabilize_face=self.stabilize_face,
                     enable_3d_morph=getattr(self, "enable_3d_morph", False),
                     draw_3d_axes=getattr(self, "draw_3d_axes", False),
-                    draw_3d_cube=getattr(self, "draw_3d_cube", False)
+                    draw_3d_cube=getattr(self, "draw_3d_cube", False),
+                    enable_enhancer=getattr(self, "enable_enhancer", False),
+                    enhancer_blend=getattr(self, "enhancer_blend", 0.8)
                 )
 
                 if self.track_body and self.body_tracker is not None:
@@ -315,7 +341,9 @@ class StreamWorker(QThread):
                     stabilize_face=self.stabilize_face,
                     enable_3d_morph=getattr(self, "enable_3d_morph", False),
                     draw_3d_axes=getattr(self, "draw_3d_axes", False),
-                    draw_3d_cube=getattr(self, "draw_3d_cube", False)
+                    draw_3d_cube=getattr(self, "draw_3d_cube", False),
+                    enable_enhancer=getattr(self, "enable_enhancer", False),
+                    enhancer_blend=getattr(self, "enhancer_blend", 0.8)
                 )
 
                 if self.track_body and self.body_tracker is not None:

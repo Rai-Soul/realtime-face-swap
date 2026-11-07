@@ -536,6 +536,28 @@ class MainWindow(QMainWindow):
         self.chk_color_match.toggled.connect(self._on_params_changed)
         feat_layout.addWidget(self.chk_color_match)
 
+        # GFPGAN Face Enhancer (Task 3)
+        self.chk_enhance = QCheckBox("✨ Enhance face (slower)")
+        self.chk_enhance.setChecked(False)
+        self.chk_enhance.setToolTip("Runs GFPGAN v1.4 neural restoration to sharpen skin, eyes, and teeth on the swapped face.")
+        self.chk_enhance.toggled.connect(self._on_params_changed)
+        feat_layout.addWidget(self.chk_enhance)
+
+        enhance_row = QHBoxLayout()
+        self.lbl_enhance_blend = QLabel("Enhancer Blend:")
+        self.lbl_enhance_blend_val = QLabel("80%")
+        self.lbl_enhance_blend_val.setStyleSheet("color: #38BDF8; font-weight: 600;")
+        enhance_row.addWidget(self.lbl_enhance_blend)
+        enhance_row.addWidget(self.lbl_enhance_blend_val)
+        feat_layout.addLayout(enhance_row)
+
+        self.slider_enhance_blend = QSlider(Qt.Orientation.Horizontal)
+        self.slider_enhance_blend.setRange(0, 100)
+        self.slider_enhance_blend.setValue(80)
+        self.slider_enhance_blend.setToolTip("Blend intensity between original swapped face and GFPGAN enhanced face.")
+        self.slider_enhance_blend.valueChanged.connect(self._on_enhance_blend_changed)
+        feat_layout.addWidget(self.slider_enhance_blend)
+
         # Performance Mode
         perf_row = QHBoxLayout()
         perf_row.addWidget(QLabel("Speed Mode:"))
@@ -737,6 +759,11 @@ class MainWindow(QMainWindow):
         self.lbl_sharp_val.setText(f"{val}%")
         self._on_params_changed()
 
+    def _on_enhance_blend_changed(self, value: int):
+        if hasattr(self, "lbl_enhance_blend_val"):
+            self.lbl_enhance_blend_val.setText(f"{value}%")
+        self._on_params_changed()
+
     def _on_params_changed(self):
         swap_all = self.chk_swap_all.isChecked()
         keep_mouth = self.chk_keep_mouth.isChecked()
@@ -750,6 +777,8 @@ class MainWindow(QMainWindow):
         enable_3d = (hasattr(self, "tab_input") and self.tab_input.currentIndex() == 2 and hasattr(self, "chk_3d_dynamic_morph") and self.chk_3d_dynamic_morph.isChecked())
         draw_axes = (hasattr(self, "chk_3d_draw_axes") and self.chk_3d_draw_axes.isChecked())
         draw_cube = (hasattr(self, "chk_3d_draw_cube") and self.chk_3d_draw_cube.isChecked())
+        enable_enh = getattr(self, "chk_enhance", None) is not None and self.chk_enhance.isChecked()
+        enh_blend = getattr(self, "slider_enhance_blend", None) and (self.slider_enhance_blend.value() / 100.0) or 0.8
 
         self.stream_worker.update_params(
             swap_all=swap_all,
@@ -764,7 +793,9 @@ class MainWindow(QMainWindow):
             track_body=track_body,
             enable_3d_morph=enable_3d,
             draw_3d_axes=draw_axes,
-            draw_3d_cube=draw_cube
+            draw_3d_cube=draw_cube,
+            enable_enhancer=enable_enh,
+            enhancer_blend=enh_blend
         )
 
         # If currently viewing Image Swap tab and an image is loaded, re-render immediately
@@ -843,6 +874,8 @@ class MainWindow(QMainWindow):
         enable_3d = (tab_idx == 2 and getattr(self, "chk_3d_dynamic_morph", None) is not None and self.chk_3d_dynamic_morph.isChecked())
         draw_axes = getattr(self, "chk_3d_draw_axes", None) is not None and self.chk_3d_draw_axes.isChecked()
         draw_cube = getattr(self, "chk_3d_draw_cube", None) is not None and self.chk_3d_draw_cube.isChecked()
+        enable_enh = getattr(self, "chk_enhance", None) is not None and self.chk_enhance.isChecked()
+        enh_blend = getattr(self, "slider_enhance_blend", None) and (self.slider_enhance_blend.value() / 100.0) or 0.8
 
         if tab_idx == 0:  # Webcam
             cam_idx = self.combo_cameras.currentData()
@@ -869,7 +902,9 @@ class MainWindow(QMainWindow):
                 body_tracker=self.body_tracker,
                 enable_3d_morph=False,
                 draw_3d_axes=False,
-                draw_3d_cube=False
+                draw_3d_cube=False,
+                enable_enhancer=enable_enh,
+                enhancer_blend=enh_blend
             )
         elif tab_idx == 1:  # Video File
             if not self.active_video_path or not os.path.exists(self.active_video_path):
@@ -900,7 +935,9 @@ class MainWindow(QMainWindow):
                 body_tracker=self.body_tracker,
                 enable_3d_morph=False,
                 draw_3d_axes=False,
-                draw_3d_cube=False
+                draw_3d_cube=False,
+                enable_enhancer=enable_enh,
+                enhancer_blend=enh_blend
             )
         elif tab_idx == 2:  # 3D Morph Tab
             target_vid = self.active_3d_video_path or self.active_video_path
@@ -921,7 +958,9 @@ class MainWindow(QMainWindow):
                     body_tracker=self.body_tracker,
                     enable_3d_morph=enable_3d,
                     draw_3d_axes=draw_axes,
-                    draw_3d_cube=draw_cube
+                    draw_3d_cube=draw_cube,
+                    enable_enhancer=enable_enh,
+                    enhancer_blend=enh_blend
                 )
             else:
                 # Live webcam with 3D Morph
@@ -943,7 +982,9 @@ class MainWindow(QMainWindow):
                     body_tracker=self.body_tracker,
                     enable_3d_morph=enable_3d,
                     draw_3d_axes=draw_axes,
-                    draw_3d_cube=draw_cube
+                    draw_3d_cube=draw_cube,
+                    enable_enhancer=enable_enh,
+                    enhancer_blend=enh_blend
                 )
 
         self.btn_live.setText("⏹ STOP STREAM")
@@ -1036,6 +1077,9 @@ class MainWindow(QMainWindow):
         c_match = self.chk_color_match.isChecked() if hasattr(self, "chk_color_match") else True
 
         # Process frame using the engine
+        enable_enh = getattr(self, "chk_enhance", None) is not None and self.chk_enhance.isChecked()
+        enh_blend = getattr(self, "slider_enhance_blend", None) and (self.slider_enhance_blend.value() / 100.0) or 0.8
+
         swapped, n_faces, lat = self.engine.process_frame(
             self.active_image_mat.copy(),
             swap_all=swap_all,
@@ -1045,7 +1089,9 @@ class MainWindow(QMainWindow):
             chin_coverage=chin_cov,
             face_sharpness=sharp,
             color_match=c_match,
-            stabilize_face=False
+            stabilize_face=False,
+            enable_enhancer=enable_enh,
+            enhancer_blend=enh_blend
         )
 
         # Full-Body Motion Tracking Skeleton Overlay
@@ -1120,6 +1166,8 @@ class MainWindow(QMainWindow):
         sharp = getattr(self, "slider_sharp", None) and (self.slider_sharp.value() / 100.0) or 0.5
         c_match = getattr(self, "chk_color_match", None) is not None and self.chk_color_match.isChecked()
         stabilize = getattr(self, "chk_stabilize", None) is not None and self.chk_stabilize.isChecked()
+        enable_enh = getattr(self, "chk_enhance", None) is not None and self.chk_enhance.isChecked()
+        enh_blend = getattr(self, "slider_enhance_blend", None) and (self.slider_enhance_blend.value() / 100.0) or 0.8
 
         dialog = ExportDialog(
             parent=self,
@@ -1133,7 +1181,9 @@ class MainWindow(QMainWindow):
             chin_coverage=chin_cov,
             face_sharpness=sharp,
             color_match=c_match,
-            stabilize_face=stabilize
+            stabilize_face=stabilize,
+            enable_enhancer=enable_enh,
+            enhancer_blend=enh_blend
         )
         dialog.exec()
 

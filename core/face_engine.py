@@ -85,6 +85,10 @@ class FaceEngine:
         from core.morph_3d_engine import Morph3DEngine
         self.morph_3d = Morph3DEngine(face_analyzer=self.source_analyzer)
 
+        # GFPGAN Face Enhancer (lazy / optional)
+        from core.enhancer import FaceEnhancer
+        self.enhancer = FaceEnhancer(providers=self.providers)
+
         # Temporal smoothing caches
         self.prev_M = {}
         self.prev_lab_mean = {}
@@ -359,7 +363,9 @@ class FaceEngine:
         det_thresh: float = 0.45,
         enable_3d_morph: bool = False,
         draw_3d_axes: bool = False,
-        draw_3d_cube: bool = False
+        draw_3d_cube: bool = False,
+        enable_enhancer: bool = False,
+        enhancer_blend: float = 0.8
     ):
         """
         Process a single target frame (from camera or video).
@@ -426,6 +432,10 @@ class FaceEngine:
 
                 # 1. Swapper inference (direct neural swap with perspective-matched 3D face)
                 bgr_fake, M = self.swapper.get(output, face, active_source, paste_back=False)
+
+                # 1b. Optional GFPGAN neural face enhancement
+                if enable_enhancer and self.enhancer is not None and self.enhancer.is_available():
+                    bgr_fake = self.enhancer.enhance(bgr_fake, blend=enhancer_blend)
 
                 # 2. Smooth affine transform M temporally to eliminate micro-jitter when finger touches face
                 if idx in self.prev_M:

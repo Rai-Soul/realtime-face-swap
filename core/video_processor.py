@@ -38,6 +38,8 @@ class VideoProcessor:
         enable_3d_morph: bool = False,
         draw_3d_axes: bool = False,
         draw_3d_cube: bool = False,
+        enable_enhancer: bool = False,
+        enhancer_blend: float = 0.8,
         progress_callback: Optional[Callable[[int, int, float, float], None]] = None
     ) -> bool:
         """
@@ -114,7 +116,9 @@ class VideoProcessor:
                     stabilize_face=stabilize_face,
                     enable_3d_morph=enable_3d_morph,
                     draw_3d_axes=draw_3d_axes,
-                    draw_3d_cube=draw_3d_cube
+                    draw_3d_cube=draw_3d_cube,
+                    enable_enhancer=enable_enhancer,
+                    enhancer_blend=enhancer_blend
                 )
 
                 out_writer.write(swapped)

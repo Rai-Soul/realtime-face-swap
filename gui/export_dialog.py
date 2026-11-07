@@ -34,7 +34,9 @@ class ExportWorker(QThread):
         stabilize_face: bool = True,
         enable_3d_morph: bool = False,
         draw_3d_axes: bool = False,
-        draw_3d_cube: bool = False
+        draw_3d_cube: bool = False,
+        enable_enhancer: bool = False,
+        enhancer_blend: float = 0.8
     ):
         super().__init__()
         self.processor = processor
@@ -51,6 +53,8 @@ class ExportWorker(QThread):
         self.enable_3d_morph = enable_3d_morph
         self.draw_3d_axes = draw_3d_axes
         self.draw_3d_cube = draw_3d_cube
+        self.enable_enhancer = enable_enhancer
+        self.enhancer_blend = enhancer_blend
 
     def run(self):
         def cb(curr, total, fps, eta):
@@ -70,6 +74,8 @@ class ExportWorker(QThread):
             enable_3d_morph=self.enable_3d_morph,
             draw_3d_axes=self.draw_3d_axes,
             draw_3d_cube=self.draw_3d_cube,
+            enable_enhancer=self.enable_enhancer,
+            enhancer_blend=self.enhancer_blend,
             progress_callback=cb
         )
 
@@ -96,7 +102,9 @@ class ExportDialog(QDialog):
         stabilize_face: bool = True,
         enable_3d_morph: bool = False,
         draw_3d_axes: bool = False,
-        draw_3d_cube: bool = False
+        draw_3d_cube: bool = False,
+        enable_enhancer: bool = False,
+        enhancer_blend: float = 0.8
     ):
         super().__init__(parent)
         self.processor = processor
@@ -161,7 +169,9 @@ class ExportDialog(QDialog):
             stabilize_face=stabilize_face,
             enable_3d_morph=enable_3d_morph,
             draw_3d_axes=draw_3d_axes,
-            draw_3d_cube=draw_3d_cube
+            draw_3d_cube=draw_3d_cube,
+            enable_enhancer=enable_enhancer,
+            enhancer_blend=enhancer_blend
         )
         self.worker.progress_updated.connect(self._on_progress)
         self.worker.finished_success.connect(self._on_success)
