@@ -1,20 +1,23 @@
 # Core Face Swapping & AI Inference Dependencies
-numpy>=1.24.0
+numpy>=1.24.0,<2.3
 opencv-python>=4.8.0
 pillow>=10.0.0
 scipy>=1.10.0
 scikit-image>=0.20.0
 insightface>=0.7.3
+onnx>=1.14.0
 tqdm>=4.65.0
 requests>=2.28.0
 
 # GUI Framework
 PyQt6>=6.5.0
 
-# Hardware Acceleration Providers:
-# For NVIDIA GPUs (Windows & Linux):
-#   pip install onnxruntime-gpu
-# For Apple Silicon Macs (M1/M2/M3/M4):
-#   pip install onnxruntime-silicon  (or onnxruntime >= 1.16 with CoreMLExecutionProvider)
-# Universal CPU fallback:
-#   pip install onnxruntime
+# ONNX Runtime is installed separately by install.bat / install.sh,
+# which picks the right build for your hardware:
+#   NVIDIA GPU (Windows/Linux):  onnxruntime-gpu
+#   Other GPU (Windows):         onnxruntime-directml
+#   macOS / CPU-only:            onnxruntime
+#
+# Optional extras (features switch off automatically if missing):
+#   mediapipe     - body motion tracking
+#   pyvirtualcam  - send output to a virtual webcam (OBS, Zoom, Meet)

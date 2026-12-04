@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
 # FaceMorph Live - Unix / macOS Launcher
-
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-cd "$SCRIPT_DIR"
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "======================================================"
 echo "         FaceMorph Live - Real-Time AI Face Swapper"
 echo "======================================================"
-echo ""
 
-if [ -f ".venv/bin/python" ]; then
-    echo "[INFO] Using virtual environment (.venv)..."
-    .venv/bin/python main.py
-else
-    echo "[INFO] Virtual environment not found, falling back to python3..."
-    python3 main.py
+if [ ! -f .venv/.installed ]; then
+  echo "[INFO] First run - starting setup..."
+  bash install.sh || exit 1
 fi
+
+.venv/bin/python main.py

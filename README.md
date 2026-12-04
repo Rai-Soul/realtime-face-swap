@@ -55,23 +55,30 @@ realtime-face-swap/
 - **For NVIDIA GPU (Windows/Linux)**: NVIDIA driver + CUDA Toolkit / cuDNN (or PyTorch with CUDA installed).
 - **For Apple Silicon (macOS)**: macOS 12+ on M1/M2/M3/M4 chip.
 
-### 2. Quick Run
+### 2. Quick Run (auto-setup)
+The first launch installs everything automatically (Python packages + the right ONNX Runtime for your GPU). Later launches start straight away.
 
 #### On Windows:
-Double-click `run.bat` or run in terminal:
+Double-click `run.bat` (first run calls `install.bat`).
+
+If install fails on `insightface`, install the free Microsoft C++ Build Tools, then run again:
 ```cmd
-run.bat
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
 #### On macOS / Linux:
 ```bash
-chmod +x run.sh
+chmod +x run.sh install.sh
 ./run.sh
 ```
 
----
+**Notes**
+- Needs Python 3.10 – 3.12 and internet on first launch (~600 MB of AI models download automatically).
+- No NVIDIA GPU? It still runs (DirectML on Windows, CoreML on Apple Silicon, or CPU) — just at a lower FPS.
+- Install FFmpeg to keep audio in exported videos (`winget install Gyan.FFmpeg`, `brew install ffmpeg`, `sudo apt install ffmpeg`).
+- To re-install from scratch, delete the `.venv` folder.
 
-## 📖 How to Use the App
+📖 How to Use the App
 
 1. **Upload Source Face**:
    - Click **"📁 Upload Face..."** and select any photo with a clear human face (JPG, PNG, WEBP).

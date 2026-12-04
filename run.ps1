@@ -1,5 +1,4 @@
 # FaceMorph Live - PowerShell Launcher
-$ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
 Write-Host "======================================================" -ForegroundColor Cyan
@@ -7,10 +6,10 @@ Write-Host "         FaceMorph Live - Real-Time AI Face Swapper    " -Foreground
 Write-Host "======================================================" -ForegroundColor Cyan
 Write-Host ""
 
-if (Test-Path ".\.venv\Scripts\python.exe") {
-    Write-Host "[INFO] Using virtual environment (.venv)..." -ForegroundColor Green
-    & ".\.venv\Scripts\python.exe" main.py
-} else {
-    Write-Host "[INFO] Virtual environment not found, falling back to system python..." -ForegroundColor Yellow
-    python main.py
+if (-not (Test-Path ".\.venv\.installed")) {
+    Write-Host "[INFO] First run - starting setup..." -ForegroundColor Yellow
+    & cmd /c install.bat
+    if (-not (Test-Path ".\.venv\.installed")) { exit 1 }
 }
+
+& ".\.venv\Scripts\python.exe" main.py

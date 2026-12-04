@@ -20,8 +20,6 @@ def setup_cuda_dlls():
         return
 
     candidate_dirs = [
-        # ComfyUI embedded torch lib (often has full CUDA 12/13 + cuDNN 9)
-        r"H:\Comfyui\ComfyUI_windows_portable_nvidia\ComfyUI_windows_portable\python_embeded\Lib\site-packages\torch\lib",
         # Standard CUDA installation paths
         os.path.expandvars(r"%CUDA_PATH%\bin"),
         r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.0\bin",
@@ -40,6 +38,11 @@ def setup_cuda_dlls():
         candidate_dirs.insert(0, torch_lib)
     except Exception:
         pass
+
+    # Optional extra folder with CUDA/cuDNN DLLs (e.g. a ComfyUI torch\lib folder)
+    extra = os.environ.get("FACESWAP_CUDA_DLL_DIR", "").strip()
+    if extra:
+        candidate_dirs.insert(0, extra)
 
     added = []
     for directory in candidate_dirs:
